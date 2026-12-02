@@ -1,19 +1,13 @@
-## Titles, commit messages, and voice input from OpenRouter models
+## Models and reasoning
 
-OpenRouter Inference lets BB generate thread titles and commit messages, and transcribe voice input, with models you pick on OpenRouter, billed to your own API key.
+Save an OpenRouter API key in the plugin settings. Pick separate models for titles, commit messages, and voice transcription. Each text model has its own reasoning setting.
 
-## Pick a model
+## Test and route requests
 
-Open **Settings → OpenRouter Inference**, paste your API key, and search OpenRouter's model list by name or id. Each model shows its price per million tokens and context size. Click **Test** to generate a sample title with the selected model.
+Generate sample titles or commit messages, or transcribe a built-in clip or your own microphone recording. Diagnostics show the cost reported by OpenRouter and compare latency with the eight-second text and 70-second voice limits.
 
-## Transcribe voice input
-
-Under **Voice transcription**, pick one of OpenRouter's speech-to-text models, such as Whisper, GPT-4o Transcribe, or Deepgram Nova. Click **Test** to transcribe a short sample clip with it.
-
-## Turn it on
-
-Click **Use for titles & commit messages**, **Use for voice transcription**, or both. BB then routes that work to this plugin. If you pick a different model later, BB uses it right away.
+Click **Set the plugin in BB AI Services** in the group you want to route through OpenRouter, or choose the service in **Settings → AI services**.
 
 ## Requirements
 
-Requires BB 0.42 or later, Plugin SDK 0.4.56 or later, and an [OpenRouter API key](https://openrouter.ai/keys). Prompts for titles and commit messages, including thread text and diffs, go to OpenRouter and the provider that serves the selected model. So do voice recordings and up to 1,000 characters of the text before the cursor, which the plugin sends as context to OpenAI and Groq transcription models.
+Requires BB 0.50.1 or later, Plugin SDK 0.6.157 or later, and an [OpenRouter API key](https://openrouter.ai/keys). Prompts and audio are sent to OpenRouter and the serving model provider. Requests are billed to your key.

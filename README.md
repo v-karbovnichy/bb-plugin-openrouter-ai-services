@@ -1,74 +1,30 @@
-# OpenRouter Inference
+# OpenRouter titles, commits, voice
 
-A BB plugin that generates thread titles and commit messages, and transcribes voice input, with [OpenRouter](https://openrouter.ai) models, using your own API key.
+Generate BB thread titles and commit messages, or transcribe voice input, through OpenRouter using your own API key. Requires BB 0.50.1 and Plugin SDK 0.6.157 or later.
 
-- Enter an OpenRouter API key. BB stores it as a secret setting on the server.
-- Search the full OpenRouter model list by name or id, with prices and context sizes.
-- Search OpenRouter's speech-to-text models, such as Whisper, GPT-4o Transcribe, and Deepgram Nova.
-- Switch BB's helper inference (`BB_INFERENCE`) and voice transcription (`BB_TRANSCRIPTION`) to this plugin with one button each.
-- Test the key and each model before switching, with a sample title or a transcript of a short built-in clip.
+1. Open **Settings → Plugins → OpenRouter titles, commits, voice** and save an [OpenRouter API key](https://openrouter.ai/keys).
+2. Choose a model in **Thread Titles**, **Commit messages**, or **Voice transcription in Composer**. Titles and commits each have their own **Reasoning effort** setting. You can test the current choices before you click **Use this model** to save them. Upgrades initialize the commit settings from the previously shared text model and reasoning.
+3. Use **Test it right here** to generate sample titles or commit messages, or transcribe a built-in clip or microphone recording. Run a test once, five times, or ten times. Each diagnostic request times out after 30 seconds for text or 100 seconds for voice. The series lists each response or error and counts timeouts at their limit in the latency statistics. Diagnostics compare latency with the 8-second text or 70-second voice limit. Cost comes from OpenRouter. If some attempts have no reported cost, the result shows the known subtotal and its coverage.
+4. Click **Set the plugin in BB AI Services** in each group you want to route through OpenRouter. You can also select **OpenRouter (Titles)**, **OpenRouter (Commit messages)**, and **OpenRouter (Voice transcription)** in **Settings → AI services**. BB lists both text services for titles and commits. Choose the service named for the task.
 
-## Install
+If voice input was previously assigned to **OpenRouter (Titles & voice)**, select **OpenRouter (Voice transcription)**. The saved transcription model carries over.
 
-```sh
-bb plugin install git:https://github.com/SawyerHood/sawyer-plugins.git --plugin openrouter-inference
-```
-
-## Set up
-
-1. Open **Settings → OpenRouter Inference**.
-2. Paste a key from [openrouter.ai/keys](https://openrouter.ai/keys) into **OpenRouter API key**.
-
-### Titles and commit messages
-
-1. Under **Titles & commit messages**, search the model list and click a model. Fast, cheap models work best, because BB gives title and commit-message requests about five seconds.
-2. Click **Test** to generate a sample title.
-3. Click **Use for titles & commit messages**.
-
-The button sets `BB_INFERENCE` to `openrouter-inference/default` in BB's managed `config.json` and reloads the server config. The `default` segment tells the plugin to use the model picked in settings, so changing models later takes effect without editing config again. `BB_INFERENCE_FALLBACK` stays as it was.
-
-To switch back, set `BB_INFERENCE` to another service (for example `bb-app config set BB_INFERENCE codex/gpt-5.6-luna`), or remove the `BB_INFERENCE` entry from `~/.bb/config.json` and run `bb settings reload`.
-
-### Voice transcription
-
-1. Under **Voice transcription**, search the speech-to-text models and click one. The default is `openai/gpt-4o-mini-transcribe`. BB gives each transcription attempt 10 seconds.
-2. Click **Test** to transcribe a 2.6-second sample clip.
-3. Click **Use for voice transcription**.
-
-The button sets `BB_TRANSCRIPTION` to `openrouter-inference/default` the same way. To switch back, run `bb-app config set BB_TRANSCRIPTION codex/gpt-transcribe`.
-
-From a terminal:
-
-```sh
-bb plugin config openrouter-inference set apiKey sk-or-...
-bb plugin config openrouter-inference set model anthropic/claude-haiku-4.5
-bb plugin config openrouter-inference set transcriptionModel openai/whisper-large-v3-turbo
-bb settings ai-services
-bb voice transcribe memo.m4a
-```
-
-## How it works
-
-The plugin registers the `openrouter-inference` AI service for both inference and voice. BB serves both from the primary host, so the server copies the key and models to that host's plugin data directory with mode 0600 whenever settings change.
-
-For titles and commit messages, the host calls OpenRouter's chat completions API with a strict JSON schema response format. It turns reasoning off where the model allows it, or uses the cheapest effort a model supports.
-
-For voice input, the host sends the recording to OpenRouter's `/audio/transcriptions` API as base64, with its format (webm, ogg, m4a, mp3, wav, flac, or aac) taken from the file extension or MIME type. BB also passes the composer text before the cursor as context. OpenRouter's API has no generic prompt field, so the plugin sends the last 1,000 characters only to OpenAI and Groq, whose transcription APIs accept a prompt. Other providers transcribe without it. BB limits plugin-served recordings to 5 MB.
-
-Failures use BB's AI-service codes. A bad key is `auth_required`. Rate limits and exhausted credits are `rate_limited`. Outages are `service_unavailable`, and slow replies are `timeout`. BB retries `rate_limited`, `service_unavailable`, and `timeout` with `BB_INFERENCE_FALLBACK` for titles and commit messages, and once with the same model for voice transcription.
+BB stores the key as a server-side secret. Prompts and audio go to OpenRouter and the serving provider, and requests are billed to your API key. A transcription hint, when present, is sent to OpenAI or Groq for vocabulary context.
 
 ## Development
 
+From this directory:
+
 ```sh
+bb plugin types
 npm install
 npm run typecheck
 npm test
-npm run build
-bb plugin install . --yes
+bb plugin build
 ```
 
-Requires BB >=0.42 and Plugin SDK >=0.4.56.
+Install the local build on the intended BB instance with `bb plugin install .`. To switch back to another service, change the relevant tasks in **Settings → AI services**. Disable the plugin to remove it from automatic selection.
 
 ## License
 
-MIT
+MIT. See [UPSTREAM.md](UPSTREAM.md) for the original source.

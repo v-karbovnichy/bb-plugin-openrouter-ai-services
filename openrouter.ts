@@ -1,15 +1,6 @@
-// OpenRouter HTTP helpers shared by the server (model catalogs) and the host
-// (completions and transcriptions). Everything here is plain fetch plus pure
-// functions.
-import type {
-  ExperimentalAiInferenceCompleteInput,
-  ExperimentalAiInferenceCompleteOutput,
-  ExperimentalAiServiceErrorCode,
-  ExperimentalAiVoiceTranscribeInput,
-  ExperimentalAiVoiceTranscribeOutput,
-} from "@get-bb/plugin-sdk/ai-services";
+// OpenRouter's public model catalog and server-side request helpers.
 import { z } from "zod";
-import type { HostConfig, ReasoningParam, ServiceKind } from "./contract.js";
+import { reasoningEffortSchema, type CatalogKind, type ReasoningEffort, type ServiceConfig } from "./contract.js";
 
 export const OPENROUTER_API_BASE = "https://openrouter.ai/api/v1";
 
@@ -23,7 +14,7 @@ const rawModelSchema = z.object({
   name: z.string().optional(),
   context_length: z.number().nullish(),
   pricing: z
-    .object({ prompt: z.string().nullish(), completion: z.string().nullish() })
+    .object({ prompt: z.string().nullish(), completion: z.string().nullish(), audio: z.string().nullish() })
     .nullish(),
   architecture: z
     .object({ output_modalities: z.array(z.string()).nullish() })
@@ -37,11 +28,6 @@ const rawModelSchema = z.object({
     .nullish(),
 });
 type RawModel = z.infer<typeof rawModelSchema>;
-type JsonObject = Extract<
-  ExperimentalAiInferenceCompleteOutput,
-  { ok: true }
->["value"];
-type AiServiceFailure = { ok: false; code: ExperimentalAiServiceErrorCode; message: string };
 
 export interface OpenRouterModel {
   id: string;
@@ -50,18 +36,58 @@ export interface OpenRouterModel {
   /** USD per million tokens, or null when OpenRouter does not publish a fixed price. */
   promptPrice: number | null;
   completionPrice: number | null;
-  reasoning: ReasoningParam;
+  audioTokenPrice: number | null;
+  audioSecondPrice: number | null;
+  reasoningEfforts: ReasoningEffort[];
 }
 
 /** The catalog's `output_modalities` filter for each kind; it lists only text models by default. */
-const OUTPUT_MODALITIES: Record<ServiceKind, string> = {
+const OUTPUT_MODALITIES: Record<CatalogKind, string> = {
   inference: "text",
   voice: "transcription",
 };
 
+// The public catalog puts STT pricing in "prompt" without a unit. The unit
+// for each of these models comes from its pricing page on openrouter.ai.
+// Rates themselves always come from the catalog.
+const STT_SECONDS_PER_UNIT = new Map([
+  ["assemblyai/universal-3-5-pro", 1],
+  ["assemblyai/universal-3-6-pro", 1],
+  ["deepgram/nova-3", 1],
+  ["elevenlabs/scribe-v2", 1],
+  ["elevenlabs/scribe-v2-medical", 1],
+  ["fish-audio/transcribe-1", 1],
+  ["fish-audio/transcribe-1-pro", 1],
+  ["google/chirp-3", 1],
+  ["meta/muse-voice-transcribe-1.0", 1],
+  ["microsoft/mai-transcribe-1.5", 3_600],
+  ["microsoft/mai-transcribe-2", 3_600],
+  ["mistralai/voxtral-mini-3b-2507", 1],
+  ["mistralai/voxtral-mini-transcribe", 1],
+  ["mistralai/voxtral-mini-transcribe-3-0", 1],
+  ["mistralai/voxtral-small-24b-2507-stt", 1],
+  ["mistralai/voxtral-small-transcribe-3-0", 1],
+  ["moondream/parakeet-ultra", 1],
+  ["nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b", 1],
+  ["nvidia/nemotron-3.5-transcribe", 1],
+  ["nvidia/parakeet-tdt-0.6b-v3", 1],
+  ["openai/gpt-transcribe", 1],
+  ["openai/whisper-1", 1],
+  ["openai/whisper-large-v3", 1],
+  ["openai/whisper-large-v3-turbo", 1],
+  ["qwen/qwen3-asr-0.6b", 1],
+  ["qwen/qwen3-asr-1.7b", 1],
+  ["x-ai/grok-stt-2.0", 1],
+]);
+const TOKEN_PRICED_STT = new Set([
+  "google/gemini-3.5-transcribe",
+  "openai/gpt-4o-mini-transcribe",
+  "openai/gpt-4o-transcribe",
+]);
+
 /** Fetch OpenRouter's public catalog and keep the models that serve `kind`. */
 export async function fetchOpenRouterModels(
-  kind: ServiceKind,
+  kind: CatalogKind,
   signal?: AbortSignal,
 ): Promise<OpenRouterModel[]> {
   const modality = OUTPUT_MODALITIES[kind];
@@ -86,109 +112,50 @@ export async function fetchOpenRouterModels(
   return models.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function toModel(raw: RawModel, kind: ServiceKind): OpenRouterModel {
-  const name = raw.name ?? raw.id;
-  // Speech-to-text prices mix per-token, per-second, and per-minute units, and
-  // most of those models report a context length of 0, so the list shows neither.
-  if (kind === "voice") {
-    return { id: raw.id, name, contextLength: null, promptPrice: null, completionPrice: null, reasoning: null };
-  }
+function toModel(raw: RawModel, kind: CatalogKind): OpenRouterModel {
+  const voice = kind === "voice";
+  const tokenPricing = !voice || TOKEN_PRICED_STT.has(raw.id);
+  const secondsPerUnit = voice ? STT_SECONDS_PER_UNIT.get(raw.id) : undefined;
+  const prompt = readRate(raw.pricing?.prompt);
   return {
     id: raw.id,
-    name,
-    contextLength: raw.context_length ?? null,
-    promptPrice: perMillion(raw.pricing?.prompt),
-    completionPrice: perMillion(raw.pricing?.completion),
-    reasoning: reasoningParamFor(raw),
+    name: raw.name ?? raw.id,
+    contextLength: raw.context_length || null,
+    promptPrice: tokenPricing ? readRate(raw.pricing?.prompt, 1_000_000) : null,
+    completionPrice: tokenPricing ? readRate(raw.pricing?.completion, 1_000_000) : null,
+    audioTokenPrice: readRate(raw.pricing?.audio, 1_000_000),
+    audioSecondPrice: secondsPerUnit && prompt !== null ? prompt / secondsPerUnit : null,
+    reasoningEfforts: voice ? [] : reasoningOptions(raw),
   };
 }
 
-function perMillion(value: string | null | undefined): number | null {
-  if (value == null) return null;
-  const perToken = Number(value);
+function reasoningOptions(raw: RawModel): ReasoningEffort[] {
+  if (!raw.supported_parameters?.includes("reasoning")) return [];
+  const efforts = reasoningEffortSchema.options.filter(
+    (effort) => effort !== "off" && raw.reasoning?.supported_efforts?.includes(effort),
+  );
+  return raw.reasoning?.mandatory === false && !efforts.includes("none") ? ["off", ...efforts] : efforts;
+}
+
+function readRate(value: string | null | undefined, scale = 1): number | null {
+  if (!value?.trim()) return null;
+  const rate = Number(value) * scale;
   // The auto router publishes -1: its price depends on the routed model.
-  if (!Number.isFinite(perToken) || perToken < 0) return null;
-  return perToken * 1_000_000;
-}
-
-/**
- * Titles and commit messages are latency-bound, so turn reasoning off where
- * the model allows it, and use its cheapest effort where it does not.
- */
-export function reasoningParamFor(raw: RawModel): ReasoningParam {
-  if (!raw.supported_parameters?.includes("reasoning")) return null;
-  const efforts = raw.reasoning?.supported_efforts ?? [];
-  if (efforts.includes("none")) return { effort: "none" };
-  if (raw.reasoning?.mandatory) {
-    const cheapest = ["minimal", "low"].find((effort) => efforts.includes(effort));
-    return cheapest ? { effort: cheapest, exclude: true } : { exclude: true };
-  }
-  return { enabled: false };
-}
-
-/** OpenAI-style strict schemas need closed objects with every property required. */
-export function withStrictObjectSchemas(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withStrictObjectSchemas);
-  if (value === null || typeof value !== "object") return value;
-  const normalized: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(value)) {
-    normalized[key] = withStrictObjectSchemas(child);
-  }
-  if (normalized.type === "object") {
-    normalized.additionalProperties ??= false;
-    const properties = normalized.properties;
-    normalized.required =
-      properties !== null && typeof properties === "object"
-        ? Object.keys(properties)
-        : [];
-  }
-  return normalized;
+  return Number.isFinite(rate) && rate >= 0 ? rate : null;
 }
 
 export function buildCompletionRequest(
-  input: Pick<ExperimentalAiInferenceCompleteInput, "prompt" | "outputSchema">,
-  config: Pick<HostConfig, "model" | "reasoning">,
+  prompt: string,
+  config: Pick<ServiceConfig, "model" | "reasoningEffort">,
 ): Record<string, unknown> {
-  const schema = withStrictObjectSchemas(input.outputSchema);
+  const effort = config.reasoningEffort;
+  const reasoning = effort === "off" ? { enabled: false } : { effort };
   return {
     model: config.model,
-    messages: [
-      {
-        role: "system",
-        content:
-          "Follow the user prompt. Respond with only a JSON object that matches this JSON Schema, with no prose or code fences:\n" +
-          JSON.stringify(schema),
-      },
-      { role: "user", content: input.prompt },
-    ],
-    response_format: {
-      type: "json_schema",
-      json_schema: { name: "result", strict: true, schema },
-    },
-    ...(config.reasoning === null ? {} : { reasoning: config.reasoning }),
+    messages: [{ role: "user", content: prompt }],
+    ...(effort === null ? {} : { reasoning }),
     stream: false,
   };
-}
-
-/** Parse the model's reply, tolerating code fences or stray prose around the object. */
-export function parseJsonObject(content: string): JsonObject | null {
-  const candidates = [content.trim()];
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/u.exec(content);
-  if (fenced?.[1]) candidates.push(fenced[1].trim());
-  const start = content.indexOf("{");
-  const end = content.lastIndexOf("}");
-  if (start !== -1 && end > start) candidates.push(content.slice(start, end + 1));
-  for (const candidate of candidates) {
-    try {
-      const value: unknown = JSON.parse(candidate);
-      if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-        return value as JsonObject;
-      }
-    } catch {
-      // Try the next candidate.
-    }
-  }
-  return null;
 }
 
 /** OpenRouter's `input_audio.format` names, keyed by file extension or MIME subtype. */
@@ -216,9 +183,12 @@ const AUDIO_FORMATS = new Map([
  * as webm, BB's usual recording format.
  */
 export function audioFormatFor(filename: string, mimeType: string): string {
-  const extension = /\.([a-z\d]+)$/iu.exec(filename)?.[1]?.toLowerCase() ?? "";
-  const subtype = /^(?:audio|video)\/(?:x-)?([a-z\d]+)/iu.exec(mimeType)?.[1]?.toLowerCase() ?? "";
-  return AUDIO_FORMATS.get(extension) ?? AUDIO_FORMATS.get(subtype) ?? "webm";
+  const extension = filename.includes(".") ? filename.split(".").at(-1)?.toLowerCase() : undefined;
+  const [type, subtype] = (mimeType.split(";")[0] ?? "").trim().toLowerCase().split("/");
+  const mimeFormat = type === "audio" || type === "video"
+    ? AUDIO_FORMATS.get(subtype?.startsWith("x-") ? subtype.slice(2) : subtype ?? "")
+    : undefined;
+  return (extension && AUDIO_FORMATS.get(extension)) || mimeFormat || "webm";
 }
 
 /** Whisper reads only the last 224 tokens of a prompt, and longer ones bill more input tokens. */
@@ -230,7 +200,7 @@ export function transcriptionPromptTail(prompt: string | null): string | null {
   if (trimmed === "") return null;
   if (trimmed.length <= MAX_TRANSCRIPTION_PROMPT_CHARS) return trimmed;
   const tail = trimmed.slice(-MAX_TRANSCRIPTION_PROMPT_CHARS);
-  const boundary = tail.search(/\s/u);
+  const boundary = [...tail].findIndex((character) => character.trim() === "");
   return (boundary === -1 ? tail : tail.slice(boundary)).trim();
 }
 
@@ -240,41 +210,37 @@ export function transcriptionPromptTail(prompt: string | null): string | null {
  * take one. OpenRouter forwards only the serving provider's options.
  */
 export function buildTranscriptionRequest(
-  input: Pick<ExperimentalAiVoiceTranscribeInput, "audioBase64" | "filename" | "mimeType" | "prompt">,
-  config: Pick<HostConfig, "transcriptionModel">,
+  input: { base64: string; filename: string; mimeType: string; hint: string | null },
+  config: Pick<ServiceConfig, "transcriptionModel">,
 ): Record<string, unknown> {
-  const prompt = transcriptionPromptTail(input.prompt);
+  const prompt = transcriptionPromptTail(input.hint);
   return {
     model: config.transcriptionModel,
-    input_audio: { data: input.audioBase64, format: audioFormatFor(input.filename, input.mimeType) },
+    input_audio: { data: input.base64, format: audioFormatFor(input.filename, input.mimeType) },
     ...(prompt === null ? {} : { provider: { options: { openai: { prompt }, groq: { prompt } } } }),
   };
 }
 
-export function errorCodeForStatus(status: number): ExperimentalAiServiceErrorCode {
-  if (status === 401 || status === 403) return "auth_required";
-  if (status === 402 || status === 429) return "rate_limited";
-  if (status === 408) return "timeout";
-  if (status >= 500) return "service_unavailable";
-  return "request_failed";
-}
-
-/** OpenRouter error bodies carry the upstream HTTP status in `code`. */
 const errorBodySchema = z.object({
-  error: z.object({ code: z.unknown().optional(), message: z.string().optional() }),
+  error: z.object({ code: z.union([z.number(), z.string()]).nullish() }),
 });
 
-/** POST JSON to OpenRouter, mapping transport failures and error replies to BB's AI-service codes. */
+function openRouterError(status: number): string {
+  if (status === 401 || status === 403) return "OpenRouter rejected the API key or denied access to the model.";
+  if (status === 402) return "The OpenRouter account has insufficient credits.";
+  if (status === 429) return "OpenRouter rate limit reached. Try again shortly.";
+  return `OpenRouter request failed (HTTP ${status}).`;
+}
+
 async function postToOpenRouter(
   path: string,
   request: Record<string, unknown>,
   apiKey: string,
-  timeoutMs: number,
   signal: AbortSignal,
-): Promise<{ ok: true; body: unknown } | AiServiceFailure> {
-  const timeout = AbortSignal.timeout(timeoutMs);
+): Promise<unknown> {
+  signal.throwIfAborted();
   let response: Response;
-  let text: string;
+  let body: unknown;
   try {
     response = await fetch(`${OPENROUTER_API_BASE}${path}`, {
       method: "POST",
@@ -284,105 +250,58 @@ async function postToOpenRouter(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(request),
-      signal: AbortSignal.any([signal, timeout]),
+      signal,
     });
-    text = await response.text();
-  } catch (error) {
-    if (timeout.aborted) {
-      return failure("timeout", `OpenRouter did not answer within ${timeoutMs}ms`);
-    }
-    return failure("service_unavailable", `OpenRouter request failed: ${messageOf(error)}`);
-  }
-
-  let body: unknown = null;
-  try {
-    body = JSON.parse(text);
+    body = await response.text();
   } catch {
-    body = null;
+    signal.throwIfAborted();
+    throw new Error("Could not reach OpenRouter. Try again.");
   }
-  const errorBody = errorBodySchema.safeParse(body);
-  if (!response.ok) {
-    const detail = errorBody.data?.error.message ?? text.slice(0, 300);
-    return failure(
-      errorCodeForStatus(response.status),
-      `OpenRouter HTTP ${response.status}: ${detail || response.statusText}`,
-    );
+  signal.throwIfAborted();
+  if (!response.ok) throw new Error(openRouterError(response.status));
+  try {
+    body = JSON.parse(String(body));
+  } catch {
+    throw new Error("OpenRouter returned an invalid response.");
   }
-  // Failures after OpenRouter has sent its 200 headers, such as provider rate
-  // limits, arrive as a 200 with an error body.
-  if (errorBody.success) {
-    const { code, message } = errorBody.data.error;
-    return failure(
-      typeof code === "number" ? errorCodeForStatus(code) : "request_failed",
-      `OpenRouter error: ${message ?? "unknown"}`,
-    );
+  const embeddedError = errorBodySchema.safeParse(body);
+  if (embeddedError.success) {
+    const status = Number(embeddedError.data.error.code);
+    throw new Error(status >= 400 && status < 600 ? openRouterError(status) : "The OpenRouter provider returned an error.");
   }
-  return { ok: true, body };
+  return body;
 }
 
 const completionResponseSchema = z.object({
-  model: z.string().optional(),
-  choices: z
-    .array(
-      z.object({
-        message: z.object({ content: z.string().nullish() }).nullish(),
-      }),
-    )
-    .optional(),
+  choices: z.array(z.object({
+    message: z.object({ content: z.string().nullish() }).nullish(),
+  })),
 });
+const transcriptionResponseSchema = z.object({ text: z.string() });
+const usageCostSchema = z.object({ usage: z.object({ cost: z.number().nonnegative() }) });
 
-export async function completeWithOpenRouter(
-  input: ExperimentalAiInferenceCompleteInput,
-  config: HostConfig,
-  signal: AbortSignal,
-): Promise<ExperimentalAiInferenceCompleteOutput> {
-  const reply = await postToOpenRouter(
-    "/chat/completions",
-    buildCompletionRequest(input, config),
-    config.apiKey,
-    input.timeoutMs,
-    signal,
-  );
-  if (!reply.ok) return reply;
-  const body = completionResponseSchema.safeParse(reply.body).data;
-  const content = body?.choices?.[0]?.message?.content;
-  const value = content ? parseJsonObject(content) : null;
-  if (value === null) {
-    return failure(
-      "invalid_response",
-      `${config.model} did not return a JSON object${content ? `: ${content.slice(0, 200)}` : ""}`,
-    );
-  }
-  return { ok: true, model: body?.model ?? config.model, value };
+function costFromResponse(body: unknown): number | null {
+  return usageCostSchema.safeParse(body).data?.usage.cost ?? null;
 }
 
-const transcriptionResponseSchema = z.object({ text: z.string() });
+export async function completeWithOpenRouter(prompt: string, config: ServiceConfig, signal: AbortSignal) {
+  const body = await postToOpenRouter("/chat/completions", buildCompletionRequest(prompt, config), config.apiKey, signal);
+  const text = completionResponseSchema.safeParse(body).data?.choices[0]?.message?.content?.trim();
+  if (!text) throw new Error("The selected model did not return any text.");
+  return { text, cost: costFromResponse(body) };
+}
 
 export async function transcribeWithOpenRouter(
-  input: ExperimentalAiVoiceTranscribeInput,
-  config: HostConfig,
+  audio: File,
+  hint: string | null,
+  config: ServiceConfig,
   signal: AbortSignal,
-): Promise<ExperimentalAiVoiceTranscribeOutput> {
-  const reply = await postToOpenRouter(
-    "/audio/transcriptions",
-    buildTranscriptionRequest(input, config),
-    config.apiKey,
-    input.timeoutMs,
-    signal,
-  );
-  if (!reply.ok) return reply;
-  const body = transcriptionResponseSchema.safeParse(reply.body);
-  if (!body.success) {
-    return failure("invalid_response", `${config.transcriptionModel} did not return a transcript`);
-  }
-  // Whisper-family models start their transcripts with a space.
-  return { ok: true, model: config.transcriptionModel, text: body.data.text.trim() };
-}
-
-export function failure(code: ExperimentalAiServiceErrorCode, message: string): AiServiceFailure {
-  return { ok: false, code, message };
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+) {
+  signal.throwIfAborted();
+  const base64 = Buffer.from(await audio.arrayBuffer()).toString("base64");
+  const request = buildTranscriptionRequest({ base64, filename: audio.name, mimeType: audio.type, hint }, config);
+  const body = await postToOpenRouter("/audio/transcriptions", request, config.apiKey, signal);
+  const parsed = transcriptionResponseSchema.safeParse(body);
+  if (!parsed.success) throw new Error("The selected model did not return a transcript.");
+  return { text: parsed.data.text.trim(), cost: costFromResponse(body) };
 }

@@ -1,31 +1,48 @@
-// OpenRouter Inference — serves BB's helper completions (thread titles and
-// commit messages) and voice transcription with an OpenRouter API key and
-// models picked in settings.
-import { randomUUID } from "node:crypto";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
+  COMMIT_SERVICE_ID,
+  DEFAULT_MODEL,
   DEFAULT_TRANSCRIPTION_MODEL,
-  hostContract,
-  SERVICE_ID,
-  SERVICE_SETTING_VALUE,
+  MAX_TEST_AUDIO_BYTES,
+  REQUEST_LIMIT_MS,
+  TEST_REQUEST_LIMIT_MS,
+  PLUGIN_ID,
+  VOICE_SERVICE_ID,
+  reasoningEffortSchema,
   serviceKindSchema,
-  type HostConfig,
+  testAudioSchema,
+  textKindSchema,
+  type CatalogKind,
+  type ReasoningEffort,
   type ServiceKind,
 } from "./contract.js";
-import { fetchOpenRouterModels, type OpenRouterModel } from "./openrouter.js";
+import {
+  completeWithOpenRouter,
+  fetchOpenRouterModels,
+  transcribeWithOpenRouter,
+  type OpenRouterModel,
+} from "./openrouter.js";
+import { TEST_CLIP } from "./test-audio.js";
 
-const DEFAULT_MODEL = "google/gemini-2.5-flash-lite";
 const MODEL_CACHE_MS = 10 * 60_000;
+const NOT_CONFIGURED = "Add an OpenRouter API key in the plugin settings.";
+const TEST_TITLE_PROMPT = 'Write a short coding thread title in English for: "Add an OpenRouter plugin to BB."';
+const TEST_COMMIT_PROMPT = 'Write one concise Git commit message for this change: "Separate the OpenRouter models for thread titles and commit messages."';
 const STATE_CHANGED = "state-changed";
+const COMMIT_SETTINGS_KEY = "commit-message-settings";
 
-/** The BB config key that selects the service for each kind. */
-const CONFIG_KEYS: Record<ServiceKind, "BB_INFERENCE" | "BB_TRANSCRIPTION"> = {
-  inference: "BB_INFERENCE",
-  voice: "BB_TRANSCRIPTION",
-};
+class RequestTimeoutError extends Error {
+  constructor(readonly limitMs: number) {
+    super(`OpenRouter did not respond within ${limitMs / 1000} seconds.`);
+  }
+}
+const reasoningKey = (model: string) => `reasoning:${model}`;
+const modelId = z.string().trim().min(1).max(200);
+const commitSettingsSchema = z.object({
+  model: modelId,
+  reasoningEffort: reasoningEffortSchema.nullable(),
+});
 
 const modelSchema = z.object({
   id: z.string(),
@@ -33,18 +50,19 @@ const modelSchema = z.object({
   contextLength: z.number().nullable(),
   promptPrice: z.number().nullable(),
   completionPrice: z.number().nullable(),
+  audioTokenPrice: z.number().nullable(),
+  audioSecondPrice: z.number().nullable(),
+  reasoningEfforts: z.array(reasoningEffortSchema),
 });
 export type ModelOption = z.infer<typeof modelSchema>;
 
 const statusSchema = z.object({
   hasApiKey: z.boolean(),
   model: z.string(),
+  commitModel: z.string(),
   transcriptionModel: z.string(),
-  /** The running server's BB_INFERENCE and BB_TRANSCRIPTION. */
-  inference: z.string(),
-  transcription: z.string(),
-  serviceValue: z.string(),
-  hostError: z.string().nullable(),
+  reasoningEffort: reasoningEffortSchema.nullable(),
+  commitReasoningEffort: reasoningEffortSchema.nullable(),
 });
 export type Status = z.infer<typeof statusSchema>;
 
@@ -55,222 +73,264 @@ export const rpcContract = defineRpcContract({
     output: z.object({ models: z.array(modelSchema) }),
   },
   setModel: {
-    input: z.object({ kind: serviceKindSchema, model: z.string().trim().min(1).max(200) }).strict(),
-    output: z.object({ model: z.string() }),
+    input: z.discriminatedUnion("kind", [
+      z.object({ kind: textKindSchema, model: modelId, effort: reasoningEffortSchema.nullable().optional() }).strict(),
+      z.object({ kind: z.literal("voice"), model: modelId }).strict(),
+    ]),
+    output: statusSchema,
   },
-  useFor: {
-    input: z.object({ kind: serviceKindSchema }).strict(),
-    output: z.object({ value: z.string() }),
+  setReasoning: {
+    input: z.object({
+      kind: textKindSchema.default("inference"),
+      model: modelId,
+      effort: reasoningEffortSchema.nullable(),
+    }).strict(),
+    output: statusSchema,
   },
   test: {
-    input: z.object({ kind: serviceKindSchema }).strict(),
-    output: z.object({
-      text: z.string(),
-      model: z.string(),
-      durationMs: z.number(),
-    }),
+    input: z.discriminatedUnion("kind", [
+      z.object({ kind: textKindSchema, model: modelId.optional(), effort: reasoningEffortSchema.nullable().optional() }).strict(),
+      z.object({ kind: z.literal("voice"), model: modelId.optional(), audio: testAudioSchema.optional() }).strict(),
+    ]),
+    output: z.union([
+      z.object({
+        text: z.string(),
+        model: z.string(),
+        reasoningEffort: reasoningEffortSchema.nullable(),
+        durationMs: z.number(),
+        cost: z.number().nonnegative().nullable(),
+      }),
+      z.object({ timeoutMs: z.number().positive() }),
+    ]),
   },
 });
 
 export default async function plugin(bb: BbPluginApi) {
-  bb.experimental_aiServices.register({
-    id: SERVICE_ID,
-    displayName: "OpenRouter (API key)",
-    kinds: ["inference", "voice"],
-  });
-
   const settings = bb.settings.define({
     apiKey: {
       type: "string",
       label: "OpenRouter API key",
-      description: "Create one at https://openrouter.ai/keys.",
+      description: "Create a key at https://openrouter.ai/keys.",
       secret: true,
     },
     model: {
       type: "string",
-      label: "Model",
-      description: "OpenRouter model id for titles and commit messages. Pick one from the list below.",
-      experimental_schema: z.string().trim().min(1).max(200),
+      label: "Text model ID",
+      experimental_schema: modelId,
       default: DEFAULT_MODEL,
     },
     transcriptionModel: {
       type: "string",
-      label: "Transcription model",
-      description: "OpenRouter speech-to-text model id for voice input. Pick one from the list below.",
-      experimental_schema: z.string().trim().min(1).max(200),
+      label: "Transcription model ID",
+      experimental_schema: modelId,
       default: DEFAULT_TRANSCRIPTION_MODEL,
     },
   });
+  const catalogs = new Map<CatalogKind, { models: OpenRouterModel[]; fetchedAt: number }>();
+  const pendingCatalogs = new Map<CatalogKind, Promise<OpenRouterModel[]>>();
 
-  const host = bb.hosts.experimental_client({ contract: hostContract });
-
-  const modelCaches = new Map<ServiceKind, { models: OpenRouterModel[]; fetchedAt: number }>();
-  async function listModels(kind: ServiceKind, refresh: boolean): Promise<OpenRouterModel[]> {
-    const cached = modelCaches.get(kind);
-    if (!refresh && cached && Date.now() - cached.fetchedAt < MODEL_CACHE_MS) {
-      return cached.models;
-    }
-    const models = await fetchOpenRouterModels(kind, AbortSignal.timeout(15_000));
-    modelCaches.set(kind, { models, fetchedAt: Date.now() });
-    return models;
+  async function listModels(kind: ServiceKind, refresh = false) {
+    const catalogKind = kind === "voice" ? "voice" : "inference";
+    const cached = catalogs.get(catalogKind);
+    if (!refresh && cached && Date.now() - cached.fetchedAt < MODEL_CACHE_MS) return cached.models;
+    const pending = pendingCatalogs.get(catalogKind);
+    if (pending) return pending;
+    const request = fetchOpenRouterModels(catalogKind, AbortSignal.timeout(15_000))
+      .then((models) => {
+        catalogs.set(catalogKind, { models, fetchedAt: Date.now() });
+        return models;
+      })
+      .finally(() => pendingCatalogs.delete(catalogKind));
+    pendingCatalogs.set(catalogKind, request);
+    return request;
   }
 
-  async function buildHostConfig(): Promise<HostConfig | null> {
+  async function getConfig() {
     const { apiKey, model, transcriptionModel } = await settings.get();
-    if (typeof apiKey !== "string" || apiKey.trim() === "") return null;
-    let reasoning: HostConfig["reasoning"] = null;
-    try {
-      reasoning = (await listModels("inference", false)).find((entry) => entry.id === model)?.reasoning ?? null;
-    } catch (error) {
-      bb.log.warn(`model catalog unavailable; sending no reasoning override: ${messageOf(error)}`);
-    }
-    return { apiKey: apiKey.trim(), model, reasoning, transcriptionModel };
-  }
-
-  // Mirrors core's primary-host resolution: helper inference and plugin-served
-  // transcription always run there.
-  async function primaryHostId(): Promise<string> {
-    try {
-      const id = (await readFile(join(bb.server.experimental_dataDir, "host-id"), "utf8")).trim();
-      if (id !== "") return id;
-    } catch {
-      // Fall through to the enrolled hosts.
-    }
-    const hosts = await bb.sdk.hosts.list();
-    const connected = hosts.filter((entry) => entry.status === "connected");
-    const only = connected.length === 1 ? connected[0] : hosts.length === 1 ? hosts[0] : undefined;
-    if (!only) throw new Error("Could not determine the primary host");
-    return only.id;
-  }
-
-  let hostError: string | null = null;
-  let requestSync = () => {};
-
-  // Keep the primary host's copy of the key and models current. Retries with
-  // backoff while the host is offline; settings changes wake it immediately.
-  bb.background.service("host-sync", {
-    async start(signal) {
-      let dirty = true;
-      let failures = 0;
-      let wake: (() => void) | null = null;
-      requestSync = () => {
-        dirty = true;
-        wake?.();
-      };
-      while (!signal.aborted) {
-        if (dirty) {
-          dirty = false;
-          try {
-            const hostId = await primaryHostId();
-            await host.call("configure", { config: await buildHostConfig() }, { hostId, signal });
-            hostError = null;
-            failures = 0;
-          } catch (error) {
-            if (signal.aborted) break;
-            hostError = messageOf(error);
-            bb.log.warn(`host sync failed: ${hostError}`);
-            failures += 1;
-          }
-          bb.realtime.publish(STATE_CHANGED, {});
-        }
-        // A settings change during the sync already marked it dirty again.
-        if (dirty) continue;
-        await new Promise<void>((resolve) => {
-          const done = () => {
-            clearTimeout(timer);
-            signal.removeEventListener("abort", done);
-            wake = null;
-            resolve();
-          };
-          const timer =
-            failures > 0 ? setTimeout(done, Math.min(5_000 * 2 ** (failures - 1), 60_000)) : undefined;
-          wake = done;
-          signal.addEventListener("abort", done, { once: true });
-        });
-        if (failures > 0) dirty = true;
-      }
-    },
-  });
-
-  settings.onChange(() => requestSync());
-
-  // BB_INFERENCE and BB_TRANSCRIPTION live in BB's managed config.json. Write
-  // them the way the bb-app launcher does (merge, temp file, rename), then
-  // reload the server.
-  async function selectService(kind: ServiceKind): Promise<string> {
-    const dataDir = bb.server.experimental_dataDir;
-    const configPath = join(dataDir, "config.json");
-    let current: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = JSON.parse(await readFile(configPath, "utf8"));
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error(`${configPath} is not a JSON object`);
-      }
-      current = parsed as Record<string, unknown>;
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-    }
-    const managed = current.config;
-    const next = {
-      ...current,
-      config: {
-        ...(managed !== null && typeof managed === "object" ? managed : {}),
-        [CONFIG_KEYS[kind]]: SERVICE_SETTING_VALUE,
-      },
+    const effort = reasoningEffortSchema.safeParse(await bb.storage.kv.get(reasoningKey(model)));
+    return {
+      apiKey: apiKey?.trim() ?? "",
+      model,
+      transcriptionModel,
+      reasoningEffort: effort.data ?? null,
     };
-    const tempPath = join(dataDir, `.config.json.${process.pid}.${randomUUID()}.tmp`);
+  }
+
+  const persistedCommit = commitSettingsSchema.safeParse(await bb.storage.kv.get(COMMIT_SETTINGS_KEY));
+  const commitSettings = persistedCommit.success ? persistedCommit.data : await getConfig();
+  let commit = { model: commitSettings.model, reasoningEffort: commitSettings.reasoningEffort };
+  if (!persistedCommit.success) await bb.storage.kv.set(COMMIT_SETTINGS_KEY, commit);
+
+  async function saveCommit(next: typeof commit) {
+    await bb.storage.kv.set(COMMIT_SETTINGS_KEY, next);
+    commit = next;
+    bb.realtime.publish(STATE_CHANGED, {});
+  }
+
+  let textSettingsWrite = Promise.resolve();
+  function writeTextSettings(write: () => Promise<void>) {
+    const result = textSettingsWrite.then(write);
+    textSettingsWrite = result.catch(() => {});
+    return result;
+  }
+
+  async function status(): Promise<Status> {
+    const { apiKey, ...config } = await getConfig();
+    return {
+      ...config,
+      commitModel: commit.model,
+      commitReasoningEffort: commit.reasoningEffort,
+      hasApiKey: apiKey !== "",
+    };
+  }
+
+  function compatibleReasoning(model: string, effort: ReasoningEffort | null) {
+    const options = catalogs.get("inference")?.models.find((entry) => entry.id === model)?.reasoningEfforts;
+    return effort && options?.includes(effort) ? effort : null;
+  }
+
+  async function checkReasoning(model: string, effort: ReasoningEffort | null) {
+    if (effort === null) return;
+    await listModels("inference");
+    if (!compatibleReasoning(model, effort)) {
+      throw new Error("The selected model does not support this reasoning effort.");
+    }
+  }
+
+  async function run(
+    kind: ServiceKind,
+    input: string | File | undefined,
+    hint: string | null,
+    callerSignal: AbortSignal,
+    limit: number,
+    testSelection?: { model?: string; effort?: ReasoningEffort | null },
+  ) {
+    const start = performance.now();
+    const timeout = AbortSignal.timeout(limit);
+    const signal = AbortSignal.any([callerSignal, timeout]);
     try {
-      await writeFile(tempPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-      await rename(tempPath, configPath);
+      const config = await getConfig();
+      signal.throwIfAborted();
+      if (!config.apiKey) throw new Error(NOT_CONFIGURED);
+      const voice = kind === "voice";
+      if (kind === "commit") Object.assign(config, commit);
+      const testModel = testSelection?.model;
+      if (testModel && voice) config.transcriptionModel = testModel;
+      if (testModel && !voice && testModel !== config.model) {
+        config.model = testModel;
+        config.reasoningEffort = compatibleReasoning(testModel, config.reasoningEffort);
+      }
+      if (!voice && testSelection?.effort !== undefined) {
+        await checkReasoning(config.model, testSelection.effort);
+        config.reasoningEffort = testSelection.effort;
+      }
+      const sample = input ?? (voice ? new File(
+        [Buffer.from(TEST_CLIP.base64, "base64")],
+        TEST_CLIP.filename,
+        { type: TEST_CLIP.mimeType },
+      ) : kind === "commit" ? TEST_COMMIT_PROMPT : TEST_TITLE_PROMPT);
+      const result = typeof sample === "string"
+        ? await completeWithOpenRouter(sample, config, signal)
+        : await transcribeWithOpenRouter(sample, hint, config, signal);
+      signal.throwIfAborted();
+      return {
+        ...result,
+        model: voice ? config.transcriptionModel : config.model,
+        reasoningEffort: voice ? null : config.reasoningEffort,
+        durationMs: Math.round(performance.now() - start),
+      };
     } catch (error) {
-      await unlink(tempPath).catch(() => undefined);
+      if (timeout.aborted) throw new RequestTimeoutError(limit);
       throw error;
     }
-    await bb.sdk.system.reloadConfig();
-    const { aiServices } = await bb.sdk.system.config();
-    return kind === "voice" ? aiServices.transcription : aiServices.inference;
   }
 
+  async function serviceStatus() {
+    const { apiKey } = await settings.get();
+    return apiKey?.trim() ? { ready: true as const } : { ready: false as const, message: NOT_CONFIGURED };
+  }
+
+  bb.experimental_aiServices.register({
+    id: PLUGIN_ID,
+    displayName: "OpenRouter (Titles)",
+    status: serviceStatus,
+    complete: async (prompt, { signal }) => (await run("inference", prompt, null, signal, REQUEST_LIMIT_MS.inference)).text,
+  });
+  bb.experimental_aiServices.register({
+    id: COMMIT_SERVICE_ID,
+    displayName: "OpenRouter (Commit messages)",
+    status: serviceStatus,
+    complete: async (prompt, { signal }) => (await run("commit", prompt, null, signal, REQUEST_LIMIT_MS.commit)).text,
+  });
+  bb.experimental_aiServices.register({
+    id: VOICE_SERVICE_ID,
+    displayName: "OpenRouter (Voice transcription)",
+    status: serviceStatus,
+    transcribe: async (audio, { signal, hint }) => (await run("voice", audio, hint, signal, REQUEST_LIMIT_MS.voice)).text,
+  });
+
+  settings.onChange(() => bb.realtime.publish(STATE_CHANGED, {}));
+
   bb.rpc.register(rpcContract, {
-    status: async () => {
-      const { apiKey, model, transcriptionModel } = await settings.get();
-      const { aiServices } = await bb.sdk.system.config();
-      return {
-        hasApiKey: typeof apiKey === "string" && apiKey.trim() !== "",
-        model,
-        transcriptionModel,
-        inference: aiServices.inference,
-        transcription: aiServices.transcription,
-        serviceValue: SERVICE_SETTING_VALUE,
-        hostError,
-      };
-    },
-    models: async ({ kind, refresh }) => ({
-      models: (await listModels(kind, refresh)).map(({ reasoning: _reasoning, ...model }) => model),
-    }),
-    setModel: async ({ kind, model }) => {
+    status,
+    models: async ({ kind, refresh }) => ({ models: await listModels(kind, refresh) }),
+    async setModel(input) {
+      const { kind, model } = input;
       if (kind === "voice") {
-        const next = await settings.experimental_set({ transcriptionModel: model });
-        return { model: next.transcriptionModel };
+        await settings.experimental_set({ transcriptionModel: model });
+      } else {
+        const { effort } = input;
+        if (effort !== undefined) await checkReasoning(model, effort);
+        await writeTextSettings(async () => {
+          const previous = kind === "commit" ? commit : await getConfig();
+          const modelChanged = previous.model !== model;
+          const reasoningEffort = effort !== undefined ? effort
+            : modelChanged ? compatibleReasoning(model, previous.reasoningEffort) : previous.reasoningEffort;
+          if (!modelChanged && reasoningEffort === previous.reasoningEffort) return;
+          if (kind === "commit") {
+            await saveCommit({ model, reasoningEffort });
+          } else {
+            await saveTitleReasoning(model, reasoningEffort);
+            if (modelChanged) await settings.experimental_set({ model });
+            else bb.realtime.publish(STATE_CHANGED, {});
+          }
+        });
       }
-      const next = await settings.experimental_set({ model });
-      return { model: next.model };
+      return status();
     },
-    useFor: async ({ kind }) => {
-      const value = await selectService(kind);
-      bb.realtime.publish(STATE_CHANGED, {});
-      return { value };
+    async setReasoning({ kind, model, effort }) {
+      await checkReasoning(model, effort);
+      await writeTextSettings(async () => {
+        const current = kind === "commit" ? commit : await settings.get();
+        if (current.model !== model) throw new Error("The text model changed. Select the reasoning effort again.");
+        if (kind === "commit") {
+          await saveCommit({ model, reasoningEffort: effort });
+        } else {
+          await saveTitleReasoning(model, effort);
+          bb.realtime.publish(STATE_CHANGED, {});
+        }
+      });
+      return status();
     },
-    test: async ({ kind }) => {
-      const hostId = await primaryHostId();
-      await host.call("configure", { config: await buildHostConfig() }, { hostId });
-      const result = await host.call("test", { kind }, { hostId, timeoutMs: 25_000 });
-      if (!result.ok) throw new Error(`${result.code}: ${result.message}`);
-      return { text: result.text, model: result.model, durationMs: result.durationMs };
+    async test(input, context) {
+      let audio: File | undefined;
+      if (input.kind === "voice" && input.audio) {
+        const { base64, mimeType } = input.audio;
+        const bytes = Buffer.from(base64, "base64");
+        if (bytes.length > MAX_TEST_AUDIO_BYTES) throw new Error("The recording exceeds BB’s 25 MiB audio limit.");
+        audio = new File([bytes], "microphone-recording", { type: mimeType });
+      }
+      try {
+        return await run(input.kind, audio, null, context.experimental_signal, TEST_REQUEST_LIMIT_MS[input.kind], input);
+      } catch (error) {
+        if (error instanceof RequestTimeoutError) return { timeoutMs: error.limitMs };
+        throw error;
+      }
     },
   });
-}
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  async function saveTitleReasoning(model: string, effort: ReasoningEffort | null) {
+    if (effort) await bb.storage.kv.set(reasoningKey(model), effort);
+    else await bb.storage.kv.delete(reasoningKey(model));
+  }
 }
