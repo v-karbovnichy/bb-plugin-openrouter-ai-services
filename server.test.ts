@@ -1,5 +1,6 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
+import { DEFAULT_MODEL } from "./contract.js";
 import plugin from "./server.js";
 
 const handles: ReturnType<typeof createFakePluginHost>[] = [];
@@ -30,6 +31,22 @@ afterEach(async () => {
   await Promise.all(handles.splice(0).map(({ harness }) => harness.lifecycle.dispose()));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("uses native model and effort edits after migrating KV, including a reset on reload", async () => {
+  const { rpc, reload } = await load({ model: "text/old", transcriptionModel: "voice/old" }, "low");
+  await rpc.setSettings({
+    titleModel: "text/native", titleReasoningEffort: "high",
+    commitModel: "text/commit", commitReasoningEffort: "default", voiceModel: "voice/native",
+  });
+  await expect(rpc.callRpc("status", null)).resolves.toMatchObject({
+    model: "text/native", reasoningEffort: "high", commitModel: "text/commit",
+    commitReasoningEffort: null, transcriptionModel: "voice/native",
+  });
+  await rpc.setSettings({ titleModel: null, titleReasoningEffort: null });
+  await expect((await reload()).callRpc("status", null)).resolves.toMatchObject({
+    model: DEFAULT_MODEL, reasoningEffort: null, commitModel: "text/commit", transcriptionModel: "voice/native",
+  });
 });
 
 it("masks the saved key and follows replacement and removal", async () => {

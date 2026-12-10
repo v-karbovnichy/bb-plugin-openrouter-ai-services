@@ -5,6 +5,7 @@ import {
   DEFAULT_MODEL,
   DEFAULT_TRANSCRIPTION_MODEL,
   MAX_TEST_AUDIO_BYTES,
+  MODEL_FIELDS,
   REQUEST_LIMIT_MS,
   TEST_REQUEST_LIMIT_MS,
   PLUGIN_ID,
@@ -109,6 +110,14 @@ export const rpcContract = defineRpcContract({
 });
 
 export default async function plugin(bb: BbPluginApi) {
+  const modelField = (label: string, defaultModel: string) => ({
+    type: "string" as const, label, default: defaultModel, experimental_schema: modelId,
+  });
+  const effortField = (label: string) => ({
+    type: "select" as const, label, default: "default",
+    options: ["default", ...reasoningEffortSchema.options],
+    experimental_optionLabels: { default: "Model default" },
+  });
   const settings = bb.settings.define({
     apiKey: {
       type: "string",
@@ -116,6 +125,11 @@ export default async function plugin(bb: BbPluginApi) {
       description: "Create a key at https://openrouter.ai/keys.",
       secret: true,
     },
+    titleModel: modelField(MODEL_FIELDS.inference.model, DEFAULT_MODEL),
+    titleReasoningEffort: effortField(MODEL_FIELDS.inference.effort),
+    commitModel: modelField(MODEL_FIELDS.commit.model, DEFAULT_MODEL),
+    commitReasoningEffort: effortField(MODEL_FIELDS.commit.effort),
+    voiceModel: modelField(MODEL_FIELDS.voice.model, DEFAULT_TRANSCRIPTION_MODEL),
   });
   const catalogs = new Map<CatalogKind, { models: OpenRouterModel[]; fetchedAt: number }>();
   const pendingCatalogs = new Map<CatalogKind, Promise<OpenRouterModel[]>>();
@@ -136,32 +150,34 @@ export default async function plugin(bb: BbPluginApi) {
     return request;
   }
 
-  async function getConfig() {
-    const [{ apiKey }, title, voice] = await Promise.all([
-      settings.get(),
-      bb.storage.kv.get(TITLE_MODEL_KEY),
-      bb.storage.kv.get(VOICE_MODEL_KEY),
-    ]);
-    const model = modelId.safeParse(title).data ?? DEFAULT_MODEL;
-    const transcriptionModel = modelId.safeParse(voice).data ?? DEFAULT_TRANSCRIPTION_MODEL;
-    const effort = reasoningEffortSchema.safeParse(await bb.storage.kv.get(reasoningKey(model)));
-    return {
-      apiKey: apiKey?.trim() ?? "",
-      model,
-      transcriptionModel,
-      reasoningEffort: effort.data ?? null,
-    };
+  // Copy the previous release's selections once. After a reset, BB's defaults win.
+  const migrationKey = "native-model-fields-v1";
+  if (await bb.storage.kv.get(migrationKey) !== true) {
+    const title = modelId.safeParse(await bb.storage.kv.get(TITLE_MODEL_KEY)).data;
+    const voice = modelId.safeParse(await bb.storage.kv.get(VOICE_MODEL_KEY)).data;
+    const effort = reasoningEffortSchema.safeParse(await bb.storage.kv.get(reasoningKey(title ?? DEFAULT_MODEL))).data;
+    const commit = commitSettingsSchema.safeParse(await bb.storage.kv.get(COMMIT_SETTINGS_KEY)).data;
+    if (title || voice || effort || commit) {
+      await settings.experimental_set({
+        titleModel: title ?? DEFAULT_MODEL, titleReasoningEffort: effort ?? "default",
+        commitModel: commit?.model ?? title ?? DEFAULT_MODEL,
+        commitReasoningEffort: (commit ? commit.reasoningEffort : effort) ?? "default",
+        voiceModel: voice ?? DEFAULT_TRANSCRIPTION_MODEL,
+      });
+    }
+    await bb.storage.kv.set(migrationKey, true);
   }
 
-  const persistedCommit = commitSettingsSchema.safeParse(await bb.storage.kv.get(COMMIT_SETTINGS_KEY));
-  const commitSettings = persistedCommit.success ? persistedCommit.data : await getConfig();
-  let commit = { model: commitSettings.model, reasoningEffort: commitSettings.reasoningEffort };
-  if (!persistedCommit.success) await bb.storage.kv.set(COMMIT_SETTINGS_KEY, commit);
-
-  async function saveCommit(next: typeof commit) {
-    await bb.storage.kv.set(COMMIT_SETTINGS_KEY, next);
-    commit = next;
-    bb.realtime.publish(STATE_CHANGED, {});
+  async function getConfig() {
+    const values = await settings.get();
+    return {
+      apiKey: values.apiKey?.trim() ?? "",
+      model: values.titleModel,
+      reasoningEffort: reasoningEffortSchema.safeParse(values.titleReasoningEffort).data ?? null,
+      commitModel: values.commitModel,
+      commitReasoningEffort: reasoningEffortSchema.safeParse(values.commitReasoningEffort).data ?? null,
+      transcriptionModel: values.voiceModel,
+    };
   }
 
   let textSettingsWrite = Promise.resolve();
@@ -175,8 +191,6 @@ export default async function plugin(bb: BbPluginApi) {
     const { apiKey, ...config } = await getConfig();
     return {
       ...config,
-      commitModel: commit.model,
-      commitReasoningEffort: commit.reasoningEffort,
       hasApiKey: apiKey !== "",
     };
   }
@@ -210,7 +224,10 @@ export default async function plugin(bb: BbPluginApi) {
       signal.throwIfAborted();
       if (!config.apiKey) throw new Error(NOT_CONFIGURED);
       const voice = kind === "voice";
-      if (kind === "commit") Object.assign(config, commit);
+      if (kind === "commit") {
+        config.model = config.commitModel;
+        config.reasoningEffort = config.commitReasoningEffort;
+      }
       const testModel = testSelection?.model;
       if (testModel && voice) config.transcriptionModel = testModel;
       if (testModel && !voice && testModel !== config.model) {
@@ -282,24 +299,20 @@ export default async function plugin(bb: BbPluginApi) {
     async setModel(input) {
       const { kind, model } = input;
       if (kind === "voice") {
-        await bb.storage.kv.set(VOICE_MODEL_KEY, model);
-        bb.realtime.publish(STATE_CHANGED, {});
+        await settings.experimental_set({ voiceModel: model });
       } else {
         const { effort } = input;
         if (effort !== undefined) await checkReasoning(model, effort);
         await writeTextSettings(async () => {
-          const previous = kind === "commit" ? commit : await getConfig();
-          const modelChanged = previous.model !== model;
-          const reasoningEffort = effort !== undefined ? effort
-            : modelChanged ? compatibleReasoning(model, previous.reasoningEffort) : previous.reasoningEffort;
-          if (!modelChanged && reasoningEffort === previous.reasoningEffort) return;
-          if (kind === "commit") {
-            await saveCommit({ model, reasoningEffort });
-          } else {
-            await saveTitleReasoning(model, reasoningEffort);
-            if (modelChanged) await bb.storage.kv.set(TITLE_MODEL_KEY, model);
-            bb.realtime.publish(STATE_CHANGED, {});
-          }
+          const config = await getConfig();
+          const isCommit = kind === "commit";
+          const previousModel = isCommit ? config.commitModel : config.model;
+          const previousEffort = isCommit ? config.commitReasoningEffort : config.reasoningEffort;
+          const nextEffort = effort !== undefined ? effort
+            : model === previousModel ? previousEffort : compatibleReasoning(model, previousEffort);
+          await settings.experimental_set(isCommit
+            ? { commitModel: model, commitReasoningEffort: nextEffort ?? "default" }
+            : { titleModel: model, titleReasoningEffort: nextEffort ?? "default" });
         });
       }
       return status();
@@ -307,14 +320,13 @@ export default async function plugin(bb: BbPluginApi) {
     async setReasoning({ kind, model, effort }) {
       await checkReasoning(model, effort);
       await writeTextSettings(async () => {
-        const current = kind === "commit" ? commit : await getConfig();
-        if (current.model !== model) throw new Error("The text model changed. Select the reasoning effort again.");
-        if (kind === "commit") {
-          await saveCommit({ model, reasoningEffort: effort });
-        } else {
-          await saveTitleReasoning(model, effort);
-          bb.realtime.publish(STATE_CHANGED, {});
+        const current = await getConfig();
+        if ((kind === "commit" ? current.commitModel : current.model) !== model) {
+          throw new Error("The text model changed. Select the reasoning effort again.");
         }
+        await settings.experimental_set(kind === "commit"
+          ? { commitReasoningEffort: effort ?? "default" }
+          : { titleReasoningEffort: effort ?? "default" });
       });
       return status();
     },
@@ -334,9 +346,4 @@ export default async function plugin(bb: BbPluginApi) {
       }
     },
   }, { experimental_discoverable: true });
-
-  async function saveTitleReasoning(model: string, effort: ReasoningEffort | null) {
-    if (effort) await bb.storage.kv.set(reasoningKey(model), effort);
-    else await bb.storage.kv.delete(reasoningKey(model));
-  }
 }

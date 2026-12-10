@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { definePluginApp, UrlLink, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
-import { COMMIT_SERVICE_ID, PLUGIN_ID, REQUEST_LIMIT_MS, VOICE_SERVICE_ID, type ReasoningEffort, type ServiceKind } from "./contract";
+import { COMMIT_SERVICE_ID, MODEL_FIELDS, PLUGIN_ID, REQUEST_LIMIT_MS, VOICE_SERVICE_ID, type ReasoningEffort, type ServiceKind } from "./contract";
 import type { ModelOption, rpcContract, Status } from "./server";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -23,6 +23,18 @@ const REASONING_LABELS: Record<ReasoningEffort, string> = {
 const modelPanelClass = "space-y-3 rounded-lg border border-border bg-card px-4 py-3.5 text-sm";
 const selectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
 const headingClass = "flex min-h-6 items-center text-sm font-medium text-foreground";
+// Match BB's native model input in the same named settings container.
+const effortTrigger = `[data-testid="plugin-detail-${PLUGIN_ID}"] button:is([aria-label="${MODEL_FIELDS.inference.effort}"], [aria-label="${MODEL_FIELDS.commit.effort}"])`;
+const effortTriggerStyles = `
+  ${effortTrigger} {
+    padding-inline: calc(var(--spacing) * 3);
+    font-weight: inherit;
+    border-color: var(--input);
+  }
+  @container settings (min-width: 36rem) {
+    ${effortTrigger} { width: calc(var(--spacing) * 64); }
+  }
+`;
 const setupButtonClass = "h-auto min-h-9 w-full whitespace-normal px-2 py-1 sm:w-auto sm:px-4";
 const samplePreviewUrl = `data:${TEST_CLIP.mimeType};base64,${TEST_CLIP.base64}`;
 
@@ -249,6 +261,42 @@ function ServiceAssignment({ kind }: { kind: ServiceKind }) {
   );
 }
 
+function ClipWaveform({ recording }: { recording: Blob | null }) {
+  const [path, setPath] = useState("");
+  useEffect(() => {
+    let active = true;
+    setPath("");
+    async function draw() {
+      const bytes = recording ? await recording.arrayBuffer()
+        : Uint8Array.from(atob(TEST_CLIP.base64), char => char.charCodeAt(0)).buffer;
+      const decoder = new OfflineAudioContext(1, 1, 8000);
+      const audio = await decoder.decodeAudioData(bytes);
+      if (!active) return;
+      const samples = audio.getChannelData(0);
+      const bars = 120;
+      const segments: string[] = [];
+      for (let x = 0; x < bars; x++) {
+        const start = Math.floor(x * samples.length / bars);
+        const end = Math.floor((x + 1) * samples.length / bars);
+        let peak = 0;
+        for (let n = start; n < end; n++) peak = Math.max(peak, Math.abs(samples[n]));
+        const height = Math.max(0.35, Math.min(1, peak) * 15);
+        segments.push(`M${x + 0.5} ${16 - height}v${2 * height}`);
+      }
+      setPath(segments.join(" "));
+    }
+    // Some browsers can play a recording format that Web Audio cannot decode.
+    void draw().catch(() => {});
+    return () => { active = false; };
+  }, [recording]);
+  return path ? (
+    <svg viewBox="0 0 120 32" preserveAspectRatio="none" aria-label="Audio waveform" role="img"
+      className="h-8 w-full text-muted-foreground">
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="0.7" />
+    </svg>
+  ) : null;
+}
+
 function ServiceSettings({ kind }: { kind: ServiceKind }) {
   const rpc = useRpc<typeof rpcContract>();
   const id = useId();
@@ -300,7 +348,6 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
 
   const savedId = (voice ? status?.transcriptionModel
     : kind === "commit" ? status?.commitModel : status?.model) ?? "";
-  const saved = models.find((model) => model.id === savedId);
   const candidateId = draftModel ?? savedId;
   const candidate = models.find((model) => model.id === candidateId);
   const savedEffort = (kind === "commit" ? status?.commitReasoningEffort : status?.reasoningEffort) ?? null;
@@ -311,7 +358,6 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
   const reasoningEffort = effortOverride === undefined ? inheritedEffort : effortOverride;
   const modelChanged = candidateId !== savedId;
   const hasChanges = modelChanged || (!voice && reasoningEffort !== savedEffort);
-  const showSavedEffort = !voice && (savedEffort !== null || Boolean(saved?.reasoningEfforts.length));
   const search = query.trim().toLowerCase();
   const filtered = useMemo(() => models
     .filter((model) => `${model.name} ${model.id}`.toLowerCase().includes(search))
@@ -381,37 +427,6 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
 
   return (
     <div className={modelPanelClass}>
-      <dl className="space-y-1">
-        <dt className="font-medium">Currently selected model:</dt>
-        <dd className="flex items-center justify-between gap-2 text-muted-foreground">
-          <div className="min-w-0 flex-1 space-y-1 break-words">
-            <p aria-live="polite">
-              {saved ? modelLabel(saved, voice) : savedId || (status ? "No model selected" : "Loading settings…")}
-            </p>
-            {showSavedEffort && (
-              <p aria-live="polite">Reasoning effort: {savedEffort ? REASONING_LABELS[savedEffort] : "Model default"}</p>
-            )}
-          </div>
-          <span className="flex shrink-0" title={voice ? "Reset to saved model" : "Reset to saved model and reasoning"}>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label="Reset to saved settings"
-              disabled={!savedId || pending !== null || !hasChanges}
-              onClick={() => {
-                setDraftModel(null);
-                setDraftReasoning(null);
-                setTestResults([]);
-                setError(null);
-                if (search && !filtered.some((model) => model.id === savedId)) setQuery("");
-              }}
-            >
-              <Icon name="Undo" aria-hidden="true" />
-            </Button>
-          </span>
-        </dd>
-      </dl>
       <div className="space-y-1">
         <label htmlFor={`${id}-search`} className="font-medium">Filter list of models in dropdown</label>
         <div className="relative">
@@ -445,7 +460,7 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
         <p className="text-muted-foreground">No models match your search.</p>
       )}
       <div className="space-y-1">
-        <label htmlFor={`${id}-model`} className="font-medium">{voice ? "Transcription model" : "Text model"}</label>
+        <label htmlFor={`${id}-model`} className="font-medium">Model to test or save</label>
         <div className="flex items-center gap-2">
           <select
             id={`${id}-model`}
@@ -470,6 +485,24 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
               </option>
             ))}
           </select>
+          <span className="flex shrink-0" title={voice ? "Reset to saved model" : "Reset to saved model and reasoning"}>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label="Reset to saved settings"
+              disabled={!savedId || pending !== null || !hasChanges}
+              onClick={() => {
+                setDraftModel(null);
+                setDraftReasoning(null);
+                setTestResults([]);
+                setError(null);
+                if (search && !filtered.some((model) => model.id === savedId)) setQuery("");
+              }}
+            >
+              <Icon name="Undo" aria-hidden="true" />
+            </Button>
+          </span>
           <div role="group" aria-label="Sort models" className="flex shrink-0 rounded-md border border-input p-0.5">
             {sortOptions.map(({ order, label, hint }) => (
               <span key={order} title={hint}>
@@ -491,7 +524,7 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
       </div>
       {!voice && (reasoningOptions.length > 0 || (candidateId === savedId && savedEffort !== null)) && (
         <div className="w-full space-y-1 sm:w-48">
-          <label htmlFor={`${id}-reasoning`} className="font-medium">Reasoning effort</label>
+          <label htmlFor={`${id}-reasoning`} className="font-medium">Reasoning effort to test or save</label>
           <select
             id={`${id}-reasoning`}
             className={selectClass}
@@ -555,13 +588,16 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
             </Button>
           </div>
           {(useSample || microphone.previewUrl) && (
-            <audio
-              controls
-              preload="metadata"
-              src={useSample ? samplePreviewUrl : microphone.previewUrl ?? undefined}
-              aria-label={useSample ? "Sample test audio" : "Recorded test audio"}
-              className="w-full"
-            />
+            <div className="space-y-1">
+              <ClipWaveform recording={useSample ? null : microphone.recording} />
+              <audio
+                controls
+                preload="metadata"
+                src={useSample ? samplePreviewUrl : microphone.previewUrl ?? undefined}
+                aria-label={useSample ? "Sample test audio" : "Recorded test audio"}
+                className="w-full"
+              />
+            </div>
           )}
           {microphone.error && <p role="alert" className="text-destructive">{microphone.error}</p>}
         </div>
@@ -638,31 +674,33 @@ function CurrentKeyPreview() {
   }, [refresh]);
 
   return preview ? (
-    <code className="mt-1 block font-mono text-xs font-medium text-foreground">{preview}</code>
+    <code data-bb-plugin={PLUGIN_ID} className="mt-1 block font-mono text-xs font-medium text-foreground">{preview}</code>
   ) : null;
 }
 
-function InferenceSettings() {
+const serviceKinds = ["inference", "commit", "voice"] as const;
+type ModelRows = Record<ServiceKind, HTMLElement | null>;
+
+function Configuration() {
   const panel = useRef<HTMLDivElement>(null);
   const [keyControl, setKeyControl] = useState<HTMLDivElement | null>(null);
-  const [routingHost, setRoutingHost] = useState<HTMLDivElement | null>(null);
+  const [keyRow, setKeyRow] = useState<HTMLElement | null>(null);
+  const [rows, setRows] = useState<ModelRows>({ inference: null, commit: null, voice: null });
 
   useLayoutEffect(() => {
     const detail = panel.current?.closest('[data-testid="plugin-detail-openrouter-helpers"]');
     if (!detail) return;
-    const section = detail.closest('[data-resource-detail-section="configuration"]');
-    const heading = section?.querySelector(":scope > div > h2")?.firstChild;
-    const routingContainer = document.createElement("div");
-    if (detail.firstElementChild) {
-      detail.firstElementChild.after(routingContainer);
-      setRoutingHost(routingContainer);
-    }
-    const originalTitle = heading instanceof Text ? heading.data : null;
-    if (heading instanceof Text) heading.data = "Credentials";
-
+    const field = (label: string) => detail.querySelector<HTMLElement>(`[data-settings-anchor="${label}"]`);
     let restoreCredentialLink: (() => void) | undefined;
     const updateCredentialPanel = () => {
-      const keyRow = detail.querySelector('[data-settings-anchor="OpenRouter API key"]');
+      const keyRow = field("OpenRouter API key");
+      setKeyRow(keyRow);
+      const next = {
+        inference: field(MODEL_FIELDS.inference.effort),
+        commit: field(MODEL_FIELDS.commit.effort),
+        voice: field(MODEL_FIELDS.voice.model),
+      };
+      setRows(current => serviceKinds.every(kind => current[kind] === next[kind]) ? current : next);
       const control = keyRow?.querySelector<HTMLDivElement>(
         '[data-control-placement="inline"] > div:last-child > div:has(> input[type="password"][aria-label="OpenRouter API key"])',
       );
@@ -680,6 +718,7 @@ function InferenceSettings() {
       const offset = original.indexOf(keyUrl);
       const prefix = original.slice(0, offset);
       const link = document.createElement("a");
+      link.dataset.bbPlugin = PLUGIN_ID;
       link.href = keyUrl;
       link.textContent = "openrouter.ai/keys";
       link.className = "text-primary underline underline-offset-4";
@@ -703,16 +742,12 @@ function InferenceSettings() {
 
     return () => {
       observer.disconnect();
-      routingContainer.remove();
       restoreCredentialLink?.();
-      if (heading instanceof Text && originalTitle !== null && heading.data === "Credentials") {
-        heading.data = originalTitle;
-      }
     };
   }, []);
 
   const routingNote = (
-    <div className="space-y-2 text-sm text-muted-foreground">
+    <div data-bb-plugin={PLUGIN_ID} className="mt-3 space-y-2 text-sm text-muted-foreground">
       <p>
         Choose an OpenRouter service for each task in{" "}
         <UrlLink href={aiServicesUrl} className={linkClass}>
@@ -727,34 +762,28 @@ function InferenceSettings() {
   );
   return (
     <div ref={panel} className="space-y-3">
+      <style>{effortTriggerStyles}</style>
       {keyControl && createPortal(<CurrentKeyPreview />, keyControl)}
-      {routingHost ? createPortal(routingNote, routingHost) : routingNote}
-      <h2 className={headingClass}>Thread Titles</h2>
-      <ServiceSettings kind="inference" />
-    </div>
-  );
-}
-
-function SettingsGroup({ title, kind }: { title: string; kind: ServiceKind }) {
-  return (
-    <div className="space-y-3">
-      <h2 className={headingClass}>{title}</h2>
-      <ServiceSettings kind={kind} />
+      {keyRow ? createPortal(routingNote, keyRow) : routingNote}
+      {serviceKinds.map(kind => {
+        const row = rows[kind];
+        // Portals into native settings rows sit outside BB's plugin CSS scope.
+        const card = (
+          <div data-bb-plugin={PLUGIN_ID} className="mt-2">
+            <ServiceSettings kind={kind} />
+          </div>
+        );
+        return row ? createPortal(card, row, kind) : (
+          <section key={kind}>
+            <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>
+            {card}
+          </section>
+        );
+      })}
     </div>
   );
 }
 
 export default definePluginApp((app) => {
-  app.slots.settingsSection({
-    id: "openrouter",
-    component: InferenceSettings,
-  });
-  app.slots.settingsSection({
-    id: "openrouter-commit",
-    component: () => <SettingsGroup title="Commit messages" kind="commit" />,
-  });
-  app.slots.settingsSection({
-    id: "openrouter-voice",
-    component: () => <SettingsGroup title="Voice transcription in Composer" kind="voice" />,
-  });
+  app.slots.settingsSection({ id: "openrouter", component: Configuration });
 });

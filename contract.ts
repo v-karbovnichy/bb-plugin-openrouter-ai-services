@@ -6,6 +6,13 @@ export const VOICE_SERVICE_ID = "openrouter-voice-transcription";
 export const DEFAULT_MODEL = "google/gemini-2.5-flash-lite";
 export const DEFAULT_TRANSCRIPTION_MODEL = "openai/gpt-4o-mini-transcribe";
 
+// BB uses descriptor labels as the anchors for native configuration rows.
+export const MODEL_FIELDS = {
+  inference: { model: "Thread title model", effort: "Thread title reasoning effort" },
+  commit: { model: "Commit message model", effort: "Commit message reasoning effort" },
+  voice: { model: "Voice transcription model" },
+} as const;
+
 // Runtime budgets enforced by this plugin and used for latency comparisons.
 export const REQUEST_LIMIT_MS = { inference: 8_000, commit: 8_000, voice: 70_000 };
 export const TEST_REQUEST_LIMIT_MS = { inference: 30_000, commit: 30_000, voice: 100_000 };
