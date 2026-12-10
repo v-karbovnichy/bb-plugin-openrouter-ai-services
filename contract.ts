@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PLUGIN_ID = "openrouter-helpers";
+export const PLUGIN_ID = "openrouter-ai-services";
 export const COMMIT_SERVICE_ID = "openrouter-commit-messages";
 export const VOICE_SERVICE_ID = "openrouter-voice-transcription";
 export const DEFAULT_MODEL = "google/gemini-2.5-flash-lite";

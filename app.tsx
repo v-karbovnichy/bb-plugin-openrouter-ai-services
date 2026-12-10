@@ -688,7 +688,7 @@ function Configuration() {
   const [rows, setRows] = useState<ModelRows>({ inference: null, commit: null, voice: null });
 
   useLayoutEffect(() => {
-    const detail = panel.current?.closest('[data-testid="plugin-detail-openrouter-helpers"]');
+    const detail = panel.current?.closest(`[data-testid="plugin-detail-${PLUGIN_ID}"]`);
     if (!detail) return;
     const field = (label: string) => detail.querySelector<HTMLElement>(`[data-settings-anchor="${label}"]`);
     let restoreCredentialLink: (() => void) | undefined;

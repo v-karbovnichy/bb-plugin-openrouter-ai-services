@@ -68,7 +68,7 @@ it("registers title, commit, and voice handlers and skips network calls without 
   vi.stubGlobal("fetch", fetch);
   const { service, commitService, voiceService } = await load();
   expect(service).toMatchObject({
-    id: "openrouter-helpers",
+    id: "openrouter-ai-services",
     displayName: "OpenRouter (Titles)",
     complete: expect.any(Function),
   });

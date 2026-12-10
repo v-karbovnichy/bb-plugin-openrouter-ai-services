@@ -1,5 +1,5 @@
 {
-  "name": "bb-plugin-openrouter-helpers",
+  "name": "bb-plugin-openrouter-ai-services",
   "version": "0.4.0",
   "type": "module",
   "engines": {
@@ -7,7 +7,7 @@
     "bbPluginSdk": ">=0.6.157"
   },
   "bb": {
-    "name": "OpenRouter titles, commits, voice",
+    "name": "OpenRouter AI Services",
     "description": "Generate thread titles and commit messages, and transcribe voice input, with OpenRouter models using your own API key.",
     "branding": {
       "icon": "./assets/icon.svg"
@@ -59,7 +59,6 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/v-karbovnichy/bb-plugin-aip.git",
-    "directory": "plugins/openrouter-helpers"
+    "url": "git+https://github.com/v-karbovnichy/bb-plugin-openrouter-ai-services.git"
   }
 }
