@@ -27,6 +27,13 @@ async function load(settings: Record<string, string> = {}, legacyEffort?: string
   };
 }
 
+function mockCatalogs(text: string[], voice: string[]) {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const ids = url.endsWith("=transcription") ? voice : text;
+    return Response.json({ data: ids.map(id => ({ id })) });
+  }));
+}
+
 afterEach(async () => {
   await Promise.all(handles.splice(0).map(({ harness }) => harness.lifecycle.dispose()));
   vi.restoreAllMocks();
@@ -35,6 +42,9 @@ afterEach(async () => {
 
 it("uses native model and effort edits after migrating KV, including a reset on reload", async () => {
   const { rpc, reload } = await load({ model: "text/old", transcriptionModel: "voice/old" }, "low");
+  mockCatalogs(["text/native", "text/commit"], ["voice/native"]);
+  await rpc.callRpc("models", { kind: "inference", refresh: false });
+  await rpc.callRpc("models", { kind: "voice", refresh: false });
   await rpc.setSettings({
     titleModel: "text/native", titleReasoningEffort: "high",
     commitModel: "text/commit", commitReasoningEffort: "default", voiceModel: "voice/native",
@@ -248,7 +258,20 @@ it("lets diagnostics finish beyond the runtime deadline", async () => {
   expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
 });
 
+it.each(["inference", "commit", "voice"] as const)("rejects an unknown or wrong-modality %s model without changing settings", async kind => {
+  mockCatalogs(["text/title"], ["voice/stt"]);
+  const { rpc } = await load();
+  const before = await rpc.callRpc("status", null);
+  const field = kind === "voice" ? "voiceModel" : kind === "commit" ? "commitModel" : "titleModel";
+  for (const model of ["unknown/id", kind === "voice" ? "text/title" : "voice/stt"]) {
+    await expect(rpc.callRpc("setModel", { kind, model })).rejects.toThrow("catalog");
+    await expect(rpc.setSettings({ [field]: model })).rejects.toThrow("catalog");
+  }
+  expect(await rpc.callRpc("status", null)).toEqual(before);
+});
+
 it("keeps all three model selections across a reload", async () => {
+  mockCatalogs(["text/title", "text/commit"], ["voice/new"]);
   const { rpc, reload } = await load();
   await rpc.callRpc("setModel", { kind: "inference", model: "text/title" });
   await rpc.callRpc("setModel", { kind: "commit", model: "text/commit" });

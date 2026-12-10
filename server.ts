@@ -110,8 +110,16 @@ export const rpcContract = defineRpcContract({
 });
 
 export default async function plugin(bb: BbPluginApi) {
-  const modelField = (label: string, defaultModel: string) => ({
-    type: "string" as const, label, default: defaultModel, experimental_schema: modelId,
+  const catalogs = new Map<CatalogKind, { models: OpenRouterModel[]; fetchedAt: number }>();
+  // BB validates descriptor defaults at registration. Import existing choices
+  // offline, then require a loaded catalog for all subsequent model writes.
+  let importingSettings = true;
+  const modelField = (label: string, defaultModel: string, kind: CatalogKind) => ({
+    type: "string" as const, label, default: defaultModel,
+    experimental_schema: modelId.refine(
+      id => importingSettings || catalogs.get(kind)?.models.some(model => model.id === id),
+      "Choose a model from the OpenRouter catalog for this service.",
+    ),
   });
   const effortField = (label: string) => ({
     type: "select" as const, label, default: "default",
@@ -125,13 +133,12 @@ export default async function plugin(bb: BbPluginApi) {
       description: "Create a key at https://openrouter.ai/keys.",
       secret: true,
     },
-    titleModel: modelField(MODEL_FIELDS.inference.model, DEFAULT_MODEL),
+    titleModel: modelField(MODEL_FIELDS.inference.model, DEFAULT_MODEL, "inference"),
     titleReasoningEffort: effortField(MODEL_FIELDS.inference.effort),
-    commitModel: modelField(MODEL_FIELDS.commit.model, DEFAULT_MODEL),
+    commitModel: modelField(MODEL_FIELDS.commit.model, DEFAULT_MODEL, "inference"),
     commitReasoningEffort: effortField(MODEL_FIELDS.commit.effort),
-    voiceModel: modelField(MODEL_FIELDS.voice.model, DEFAULT_TRANSCRIPTION_MODEL),
+    voiceModel: modelField(MODEL_FIELDS.voice.model, DEFAULT_TRANSCRIPTION_MODEL, "voice"),
   });
-  const catalogs = new Map<CatalogKind, { models: OpenRouterModel[]; fetchedAt: number }>();
   const pendingCatalogs = new Map<CatalogKind, Promise<OpenRouterModel[]>>();
 
   async function listModels(kind: ServiceKind, refresh = false) {
@@ -167,6 +174,8 @@ export default async function plugin(bb: BbPluginApi) {
     }
     await bb.storage.kv.set(migrationKey, true);
   }
+
+  importingSettings = false;
 
   async function getConfig() {
     const values = await settings.get();
@@ -298,6 +307,10 @@ export default async function plugin(bb: BbPluginApi) {
     models: async ({ kind, refresh }) => ({ models: await listModels(kind, refresh) }),
     async setModel(input) {
       const { kind, model } = input;
+      const available = await listModels(kind);
+      if (!available.some(entry => entry.id === model)) {
+        throw new Error("Choose a model from the OpenRouter catalog for this service.");
+      }
       if (kind === "voice") {
         await settings.experimental_set({ voiceModel: model });
       } else {

@@ -23,18 +23,10 @@ const REASONING_LABELS: Record<ReasoningEffort, string> = {
 const modelPanelClass = "space-y-3 rounded-lg border border-border bg-card px-4 py-3.5 text-sm";
 const selectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
 const headingClass = "flex min-h-6 items-center text-sm font-medium text-foreground";
-// Match BB's native model input in the same named settings container.
-const effortTrigger = `[data-testid="plugin-detail-${PLUGIN_ID}"] button:is([aria-label="${MODEL_FIELDS.inference.effort}"], [aria-label="${MODEL_FIELDS.commit.effort}"])`;
-const effortTriggerStyles = `
-  ${effortTrigger} {
-    padding-inline: calc(var(--spacing) * 3);
-    font-weight: inherit;
-    border-color: var(--input);
-  }
-  @container settings (min-width: 36rem) {
-    ${effortTrigger} { width: calc(var(--spacing) * 64); }
-  }
-`;
+// The catalog panels provide the controls for these persisted BB settings.
+const nativeModelRows = Object.values(MODEL_FIELDS).flatMap(Object.values)
+  .map(label => `[data-testid="plugin-detail-${PLUGIN_ID}"] [data-settings-anchor="${label}"]`)
+  .join(", ");
 const setupButtonClass = "h-auto min-h-9 w-full whitespace-normal px-2 py-1 sm:w-auto sm:px-4";
 const samplePreviewUrl = `data:${TEST_CLIP.mimeType};base64,${TEST_CLIP.base64}`;
 
@@ -522,6 +514,9 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
           </div>
         </div>
       </div>
+      {savedId && !loadingModels && !catalogError && !models.some(model => model.id === savedId) && (
+        <p role="status" className="text-muted-foreground">Saved model {savedId} is absent from this catalog. Choose a replacement to update it.</p>
+      )}
       {!voice && (reasoningOptions.length > 0 || (candidateId === savedId && savedEffort !== null)) && (
         <div className="w-full space-y-1 sm:w-48">
           <label htmlFor={`${id}-reasoning`} className="font-medium">Reasoning effort to test or save</label>
@@ -632,7 +627,7 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
           <Button
             type="button"
             className={setupButtonClass}
-            disabled={!status || pending !== null || !hasChanges || (modelChanged && !candidate)}
+            disabled={!status || pending !== null || !hasChanges || !candidate}
             aria-describedby={`${id}-use-description`}
             onClick={() => void run("save", async () => {
               const input = voice ? { kind, model: candidateId }
@@ -679,13 +674,11 @@ function CurrentKeyPreview() {
 }
 
 const serviceKinds = ["inference", "commit", "voice"] as const;
-type ModelRows = Record<ServiceKind, HTMLElement | null>;
 
 function Configuration() {
   const panel = useRef<HTMLDivElement>(null);
   const [keyControl, setKeyControl] = useState<HTMLDivElement | null>(null);
   const [keyRow, setKeyRow] = useState<HTMLElement | null>(null);
-  const [rows, setRows] = useState<ModelRows>({ inference: null, commit: null, voice: null });
 
   useLayoutEffect(() => {
     const detail = panel.current?.closest(`[data-testid="plugin-detail-${PLUGIN_ID}"]`);
@@ -695,12 +688,6 @@ function Configuration() {
     const updateCredentialPanel = () => {
       const keyRow = field("OpenRouter API key");
       setKeyRow(keyRow);
-      const next = {
-        inference: field(MODEL_FIELDS.inference.effort),
-        commit: field(MODEL_FIELDS.commit.effort),
-        voice: field(MODEL_FIELDS.voice.model),
-      };
-      setRows(current => serviceKinds.every(kind => current[kind] === next[kind]) ? current : next);
       const control = keyRow?.querySelector<HTMLDivElement>(
         '[data-control-placement="inline"] > div:last-child > div:has(> input[type="password"][aria-label="OpenRouter API key"])',
       );
@@ -762,24 +749,15 @@ function Configuration() {
   );
   return (
     <div ref={panel} className="space-y-3">
-      <style>{effortTriggerStyles}</style>
+      <style>{`${nativeModelRows} { display: none; }`}</style>
       {keyControl && createPortal(<CurrentKeyPreview />, keyControl)}
       {keyRow ? createPortal(routingNote, keyRow) : routingNote}
-      {serviceKinds.map(kind => {
-        const row = rows[kind];
-        // Portals into native settings rows sit outside BB's plugin CSS scope.
-        const card = (
-          <div data-bb-plugin={PLUGIN_ID} className="mt-2">
-            <ServiceSettings kind={kind} />
-          </div>
-        );
-        return row ? createPortal(card, row, kind) : (
-          <section key={kind}>
-            <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>
-            {card}
-          </section>
-        );
-      })}
+      {serviceKinds.map(kind => (
+        <section key={kind}>
+          <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>
+          <ServiceSettings kind={kind} />
+        </section>
+      ))}
     </div>
   );
 }
