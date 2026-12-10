@@ -30,6 +30,8 @@ const NOT_CONFIGURED = "Add an OpenRouter API key in the plugin settings.";
 const TEST_TITLE_PROMPT = 'Write a short coding thread title in English for: "Add an OpenRouter plugin to BB."';
 const TEST_COMMIT_PROMPT = 'Write one concise Git commit message for this change: "Separate the OpenRouter models for thread titles and commit messages."';
 const STATE_CHANGED = "state-changed";
+const TITLE_MODEL_KEY = "title-model";
+const VOICE_MODEL_KEY = "voice-model";
 const COMMIT_SETTINGS_KEY = "commit-message-settings";
 
 class RequestTimeoutError extends Error {
@@ -68,6 +70,7 @@ export type Status = z.infer<typeof statusSchema>;
 
 export const rpcContract = defineRpcContract({
   status: { input: z.null(), output: statusSchema },
+  keyPreview: { input: z.null(), output: z.string().nullable() },
   models: {
     input: z.object({ kind: serviceKindSchema, refresh: z.boolean() }).strict(),
     output: z.object({ models: z.array(modelSchema) }),
@@ -113,18 +116,6 @@ export default async function plugin(bb: BbPluginApi) {
       description: "Create a key at https://openrouter.ai/keys.",
       secret: true,
     },
-    model: {
-      type: "string",
-      label: "Text model ID",
-      experimental_schema: modelId,
-      default: DEFAULT_MODEL,
-    },
-    transcriptionModel: {
-      type: "string",
-      label: "Transcription model ID",
-      experimental_schema: modelId,
-      default: DEFAULT_TRANSCRIPTION_MODEL,
-    },
   });
   const catalogs = new Map<CatalogKind, { models: OpenRouterModel[]; fetchedAt: number }>();
   const pendingCatalogs = new Map<CatalogKind, Promise<OpenRouterModel[]>>();
@@ -146,7 +137,13 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   async function getConfig() {
-    const { apiKey, model, transcriptionModel } = await settings.get();
+    const [{ apiKey }, title, voice] = await Promise.all([
+      settings.get(),
+      bb.storage.kv.get(TITLE_MODEL_KEY),
+      bb.storage.kv.get(VOICE_MODEL_KEY),
+    ]);
+    const model = modelId.safeParse(title).data ?? DEFAULT_MODEL;
+    const transcriptionModel = modelId.safeParse(voice).data ?? DEFAULT_TRANSCRIPTION_MODEL;
     const effort = reasoningEffortSchema.safeParse(await bb.storage.kv.get(reasoningKey(model)));
     return {
       apiKey: apiKey?.trim() ?? "",
@@ -273,11 +270,20 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     status,
+    async keyPreview() {
+      const key = (await settings.get()).apiKey?.trim();
+      if (!key) return null;
+      const prefix = key.startsWith("sk-or-v1-") ? "sk-or-v1-" : "";
+      const body = key.slice(prefix.length);
+      if (body.length < 16) return null;
+      return `${prefix}${body.slice(0, 3)}…${body.slice(-3)}`;
+    },
     models: async ({ kind, refresh }) => ({ models: await listModels(kind, refresh) }),
     async setModel(input) {
       const { kind, model } = input;
       if (kind === "voice") {
-        await settings.experimental_set({ transcriptionModel: model });
+        await bb.storage.kv.set(VOICE_MODEL_KEY, model);
+        bb.realtime.publish(STATE_CHANGED, {});
       } else {
         const { effort } = input;
         if (effort !== undefined) await checkReasoning(model, effort);
@@ -291,8 +297,8 @@ export default async function plugin(bb: BbPluginApi) {
             await saveCommit({ model, reasoningEffort });
           } else {
             await saveTitleReasoning(model, reasoningEffort);
-            if (modelChanged) await settings.experimental_set({ model });
-            else bb.realtime.publish(STATE_CHANGED, {});
+            if (modelChanged) await bb.storage.kv.set(TITLE_MODEL_KEY, model);
+            bb.realtime.publish(STATE_CHANGED, {});
           }
         });
       }
@@ -301,7 +307,7 @@ export default async function plugin(bb: BbPluginApi) {
     async setReasoning({ kind, model, effort }) {
       await checkReasoning(model, effort);
       await writeTextSettings(async () => {
-        const current = kind === "commit" ? commit : await settings.get();
+        const current = kind === "commit" ? commit : await getConfig();
         if (current.model !== model) throw new Error("The text model changed. Select the reasoning effort again.");
         if (kind === "commit") {
           await saveCommit({ model, reasoningEffort: effort });
@@ -327,7 +333,7 @@ export default async function plugin(bb: BbPluginApi) {
         throw error;
       }
     },
-  });
+  }, { experimental_discoverable: true });
 
   async function saveTitleReasoning(model: string, effort: ReasoningEffort | null) {
     if (effort) await bb.storage.kv.set(reasoningKey(model), effort);

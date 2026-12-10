@@ -5,8 +5,11 @@ import plugin from "./server.js";
 const handles: ReturnType<typeof createFakePluginHost>[] = [];
 
 async function load(settings: Record<string, string> = {}, legacyEffort?: string) {
-  const host = createFakePluginHost({ settings, experimental_hostEntry: false });
+  const { model, transcriptionModel, ...credentials } = settings;
+  const host = createFakePluginHost({ settings: credentials, experimental_hostEntry: false });
   handles.push(host);
+  if (model) await host.bb.storage.kv.set("title-model", model);
+  if (transcriptionModel) await host.bb.storage.kv.set("voice-model", transcriptionModel);
   if (legacyEffort) await host.bb.storage.kv.set(`reasoning:${settings.model}`, legacyEffort);
   await plugin(host.bb);
   const [service, commitService, voiceService] = host.harness.inspection.registrations.aiServiceRegistrations;
@@ -27,6 +30,20 @@ afterEach(async () => {
   await Promise.all(handles.splice(0).map(({ harness }) => harness.lifecycle.dispose()));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("masks the saved key and follows replacement and removal", async () => {
+  const { rpc } = await load();
+  const preview = () => rpc.callRpc("keyPreview", null);
+  await expect(preview()).resolves.toBeNull();
+  await rpc.setSettings({ apiKey: "sk-or-v1-abc1234567890def" });
+  await expect(preview()).resolves.toBe("sk-or-v1-abc…def");
+  await rpc.setSettings({ apiKey: "  xyz1234567890uvw  " });
+  await expect(preview()).resolves.toBe("xyz…uvw");
+  await rpc.setSettings({ apiKey: "sk-or-v1-short" });
+  await expect(preview()).resolves.toBeNull();
+  await rpc.setSettings({ apiKey: null });
+  await expect(preview()).resolves.toBeNull();
 });
 
 it("registers title, commit, and voice handlers and skips network calls without a key", async () => {
@@ -212,6 +229,16 @@ it("lets diagnostics finish beyond the runtime deadline", async () => {
     cost: 0,
   });
   expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
+});
+
+it("keeps all three model selections across a reload", async () => {
+  const { rpc, reload } = await load();
+  await rpc.callRpc("setModel", { kind: "inference", model: "text/title" });
+  await rpc.callRpc("setModel", { kind: "commit", model: "text/commit" });
+  await rpc.callRpc("setModel", { kind: "voice", model: "voice/new" });
+  await expect((await reload()).callRpc("status", null)).resolves.toMatchObject({
+    model: "text/title", commitModel: "text/commit", transcriptionModel: "voice/new",
+  });
 });
 
 it("uses the supplied microphone recording for voice diagnostics", async () => {

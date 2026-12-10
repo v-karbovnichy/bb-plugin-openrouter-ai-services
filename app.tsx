@@ -619,14 +619,35 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
   );
 }
 
+function CurrentKeyPreview() {
+  const rpc = useRpc<typeof rpcContract>();
+  const [preview, setPreview] = useState<string | null>(null);
+  const request = useRef(0);
+
+  const refresh = useCallback(() => {
+    const current = ++request.current;
+    void rpc.call("keyPreview").then(
+      (value) => { if (current === request.current) setPreview(value); },
+      () => { if (current === request.current) setPreview(null); },
+    );
+  }, [rpc]);
+  useRealtime("state-changed", refresh);
+  useEffect(() => {
+    refresh();
+    return () => { request.current++; };
+  }, [refresh]);
+
+  return preview ? (
+    <code className="mt-1 block font-mono text-xs font-medium text-foreground">{preview}</code>
+  ) : null;
+}
+
 function InferenceSettings() {
   const panel = useRef<HTMLDivElement>(null);
+  const [keyControl, setKeyControl] = useState<HTMLDivElement | null>(null);
   const [routingHost, setRoutingHost] = useState<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
-    // BB 0.50 renders all persisted settings and the surrounding heading.
-    // Keep its native secret editor and storage while the model pickers own
-    // the two model fields on this plugin's configuration page.
     const detail = panel.current?.closest('[data-testid="plugin-detail-openrouter-helpers"]');
     if (!detail) return;
     const section = detail.closest('[data-resource-detail-section="configuration"]');
@@ -639,21 +660,17 @@ function InferenceSettings() {
     const originalTitle = heading instanceof Text ? heading.data : null;
     if (heading instanceof Text) heading.data = "Credentials";
 
-    const hiddenFields = new Set<HTMLElement>();
     let restoreCredentialLink: (() => void) | undefined;
     const updateCredentialPanel = () => {
-      const fields = detail.querySelectorAll<HTMLElement>(
-        '[data-settings-anchor="Text model ID"], [data-settings-anchor="Transcription model ID"]',
+      const keyRow = detail.querySelector('[data-settings-anchor="OpenRouter API key"]');
+      const control = keyRow?.querySelector<HTMLDivElement>(
+        '[data-control-placement="inline"] > div:last-child > div:has(> input[type="password"][aria-label="OpenRouter API key"])',
       );
-      fields.forEach((field) => {
-        if (field.hidden) return;
-        field.hidden = true;
-        hiddenFields.add(field);
-      });
+      setKeyControl(control ?? null);
 
       // The SDK exposes the native credential description as plain text.
-      const description = detail.querySelector(
-        '[data-settings-anchor="OpenRouter API key"] [data-control-placement] > div:first-child > p',
+      const description = keyRow?.querySelector<HTMLParagraphElement>(
+        '[data-control-placement] > div:first-child > p',
       );
       const text = description?.firstChild;
       if (!(text instanceof Text) || !text.data.includes(keyUrl)) return;
@@ -679,7 +696,10 @@ function InferenceSettings() {
     };
     updateCredentialPanel();
     const observer = new MutationObserver(updateCredentialPanel);
-    observer.observe(detail, { childList: true, subtree: true });
+    observer.observe(detail, {
+      childList: true, subtree: true, characterData: true,
+      attributeFilter: ["data-settings-anchor", "data-control-placement", "aria-label", "type", "href"],
+    });
 
     return () => {
       observer.disconnect();
@@ -688,7 +708,6 @@ function InferenceSettings() {
       if (heading instanceof Text && originalTitle !== null && heading.data === "Credentials") {
         heading.data = originalTitle;
       }
-      for (const field of hiddenFields) field.hidden = false;
     };
   }, []);
 
@@ -708,6 +727,7 @@ function InferenceSettings() {
   );
   return (
     <div ref={panel} className="space-y-3">
+      {keyControl && createPortal(<CurrentKeyPreview />, keyControl)}
       {routingHost ? createPortal(routingNote, routingHost) : routingNote}
       <h2 className={headingClass}>Thread Titles</h2>
       <ServiceSettings kind="inference" />
