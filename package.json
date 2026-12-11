@@ -7,7 +7,7 @@
     "bbPluginSdk": ">=0.6.157"
   },
   "bb": {
-    "name": "OpenRouter AI Services",
+    "name": "OpenRouter titles, commits, voice",
     "description": "Generate thread titles and commit messages, and transcribe voice input, with OpenRouter models using your own API key.",
     "branding": {
       "icon": "./assets/icon.svg"
