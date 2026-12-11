@@ -664,6 +664,12 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
   );
 }
 
+const usageCurrency = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 4,
+});
+
 const usagePeriods = [
   ["usage_daily", "Today"],
   ["usage_weekly", "Since Monday"],
@@ -714,7 +720,7 @@ function KeyUsageSection() {
               {usagePeriods.map(([field, label]) => (
                 <div key={field}>
                   <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="break-all font-medium tabular-nums">{formatPrice(usage[field])}</dd>
+                  <dd className="break-all font-medium tabular-nums">{usageCurrency.format(usage[field])}</dd>
                 </div>
               ))}
             </dl>
