@@ -419,6 +419,20 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
 
   return (
     <div className={modelPanelClass}>
+      {status && (
+        <dl aria-live="polite" className="space-y-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <dt className="font-medium">Currently selected model</dt>
+            <dd className="min-w-0 break-all font-mono">{savedId}</dd>
+          </div>
+          {!voice && (
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <dt className="font-medium">Reasoning effort</dt>
+              <dd>{savedEffort ? REASONING_LABELS[savedEffort] : "Model default"}</dd>
+            </div>
+          )}
+        </dl>
+      )}
       <div className="space-y-1">
         <label htmlFor={`${id}-search`} className="font-medium">Filter list of models in dropdown</label>
         <div className="relative">
