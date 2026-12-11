@@ -451,12 +451,12 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
       {search && !loadingModels && !catalogError && filtered.length === 0 && (
         <p className="text-muted-foreground">No models match your search.</p>
       )}
-      <div className="space-y-1">
+      <div className="@container space-y-1">
         <label htmlFor={`${id}-model`} className="font-medium">Model to test or save</label>
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-2 @min-[36rem]:grid-cols-[minmax(0,1fr)_auto_auto]">
           <select
             id={`${id}-model`}
-            className={selectClass}
+            className={`${selectClass} col-span-full @min-[36rem]:col-span-1`}
             value={candidateId}
             aria-busy={loadingModels}
             disabled={!status || pending !== null || filtered.length === 0}
