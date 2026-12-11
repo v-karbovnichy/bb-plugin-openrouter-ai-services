@@ -17,9 +17,11 @@ export async function fetchKeyUsage(apiKey: string, signal: AbortSignal) {
     signal,
   });
   if (!response.ok) throw new Error(`OpenRouter key usage request failed (HTTP ${response.status}).`);
-  const { data } = z.object({ data: keyUsageTotalsSchema }).parse(await response.json());
-  // OpenRouter resolves SHA-256 key hashes in api_key_id analytics filters.
-  return { ...data, keyHash: createHash("sha256").update(apiKey).digest("hex") };
+  const { data } = z.object({
+    data: keyUsageTotalsSchema.extend({ label: z.string().nullish() }),
+  }).parse(await response.json());
+  const label = data.label && !data.label.includes(apiKey) ? data.label : null;
+  return { ...data, label, keyHash: createHash("sha256").update(apiKey).digest("hex") };
 }
 
 const rawModelSchema = z.object({

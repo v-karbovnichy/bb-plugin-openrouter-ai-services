@@ -6,7 +6,7 @@ export const keyUsageTotalsSchema = z.object({
   usage_monthly: z.number().nonnegative(),
   usage: z.number().nonnegative(),
 });
-export const keyUsageSchema = keyUsageTotalsSchema.extend({ keyHash: z.hash("sha256") });
+export const keyUsageSchema = keyUsageTotalsSchema.extend({ label: z.string().nullable(), keyHash: z.hash("sha256") });
 export type KeyUsage = z.infer<typeof keyUsageSchema>;
 
 export const PLUGIN_ID = "openrouter-ai-services";

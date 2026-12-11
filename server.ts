@@ -180,6 +180,12 @@ export default async function plugin(bb: BbPluginApi) {
 
   importingSettings = false;
 
+  async function readKeyUsage(signal: AbortSignal) {
+    const key = (await settings.get()).apiKey?.trim();
+    if (!key) return null;
+    return fetchKeyUsage(key, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+  }
+
   async function getConfig() {
     const values = await settings.get();
     return {
@@ -302,19 +308,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     status,
-    async keyUsage(_input, context) {
-      const key = (await settings.get()).apiKey?.trim();
-      if (!key) return null;
-      return fetchKeyUsage(key, AbortSignal.any([context.experimental_signal, AbortSignal.timeout(15_000)]));
-    },
-    async keyPreview() {
-      const key = (await settings.get()).apiKey?.trim();
-      if (!key) return null;
-      const prefix = key.startsWith("sk-or-v1-") ? "sk-or-v1-" : "";
-      const body = key.slice(prefix.length);
-      if (body.length < 16) return null;
-      return `${prefix}${body.slice(0, 3)}…${body.slice(-3)}`;
-    },
+    keyUsage: (_input, context) => readKeyUsage(context.experimental_signal),
+    keyPreview: async (_input, context) => (await readKeyUsage(context.experimental_signal))?.label ?? null,
     models: async ({ kind, refresh }) => ({ models: await listModels(kind, refresh) }),
     async setModel(input) {
       const { kind, model } = input;

@@ -62,14 +62,14 @@ it("uses native model and effort edits after migrating KV, including a reset on 
 
 it("returns spend and the current key’s analytics identifier, including after key rotation", async () => {
   const totals = { usage_daily: 0, usage_weekly: 0.00002, usage_monthly: 1.25, usage: 8 };
-  const fetch = vi.fn(async () => Response.json({ data: { ...totals, label: "private metadata" } }));
+  const fetch = vi.fn(async () => Response.json({ data: { ...totals, label: "sk-or-v1-au7...890", other: "private metadata" } }));
   vi.stubGlobal("fetch", fetch);
   const { rpc } = await load();
   await expect(rpc.callRpc("keyUsage", null)).resolves.toBeNull();
   for (const apiKey of ["first-key", "second-key"]) {
     await rpc.setSettings({ apiKey });
     await expect(rpc.callRpc("keyUsage", null)).resolves.toEqual({
-      ...totals, keyHash: createHash("sha256").update(apiKey).digest("hex"),
+      ...totals, label: "sk-or-v1-au7...890", keyHash: createHash("sha256").update(apiKey).digest("hex"),
     });
     expect(fetch).toHaveBeenLastCalledWith("https://openrouter.ai/api/v1/key", expect.objectContaining({
       headers: expect.objectContaining({ Authorization: `Bearer ${apiKey}` }),
@@ -89,18 +89,19 @@ it("reports an unavailable or incomplete usage response instead of filling in ze
   await expect(rpc.callRpc("keyUsage", null)).rejects.toThrow();
 });
 
-it("masks the saved key and follows replacement and removal", async () => {
-  const { rpc } = await load();
-  const preview = () => rpc.callRpc("keyPreview", null);
-  await expect(preview()).resolves.toBeNull();
-  await rpc.setSettings({ apiKey: "sk-or-v1-abc1234567890def" });
-  await expect(preview()).resolves.toBe("sk-or-v1-abc…def");
-  await rpc.setSettings({ apiKey: "  xyz1234567890uvw  " });
-  await expect(preview()).resolves.toBe("xyz…uvw");
-  await rpc.setSettings({ apiKey: "sk-or-v1-short" });
-  await expect(preview()).resolves.toBeNull();
+it("uses OpenRouter’s label verbatim and never falls back to slicing the secret", async () => {
+  const apiKey = "test-api-key-value";
+  const totals = { usage_daily: 0, usage_weekly: 0, usage_monthly: 0, usage: 0 };
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { rpc } = await load({ apiKey });
+  for (const [label, expected] of [["from OpenRouter", "from OpenRouter"], [undefined, null], [apiKey, null]]) {
+    fetch.mockResolvedValueOnce(Response.json({ data: { ...totals, label } }));
+    await expect(rpc.callRpc("keyPreview", null)).resolves.toBe(expected);
+  }
   await rpc.setSettings({ apiKey: null });
-  await expect(preview()).resolves.toBeNull();
+  await expect(rpc.callRpc("keyPreview", null)).resolves.toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it("registers title, commit, and voice handlers and skips network calls without a key", async () => {

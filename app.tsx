@@ -677,7 +677,7 @@ const usagePeriods = [
   ["usage", "All time"],
 ] as const;
 
-function KeyUsageSection() {
+function KeyUsageSection({ keyControl }: { keyControl: HTMLElement | null }) {
   const rpc = useRpc<typeof rpcContract>();
   const [usage, setUsage] = useState<KeyUsage | null | "loading" | "error">("loading");
   const request = useRef(0);
@@ -698,11 +698,17 @@ function KeyUsageSection() {
 
   return (
     <section>
+      {keyControl && usage && typeof usage === "object" && usage.label && createPortal(
+        <code data-bb-plugin={PLUGIN_ID} className="mt-1 block font-mono text-xs font-medium text-foreground">
+          {usage.label}
+        </code>,
+        keyControl,
+      )}
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 className={headingClass}>Key usage</h2>
         {usage && typeof usage === "object" && (
           <a
-            href={`https://openrouter.ai/activity/explore?metric=total_usage&dimension=api_key_id&filter_field=api_key_id&filter_op=eq&filter_value=${usage.keyHash}&granularity=day&rank_by=total_usage`}
+            href={`${keyUrl}/${usage.keyHash}`}
             target="_blank"
             rel="noopener noreferrer"
             className={`text-sm ${linkClass}`}
@@ -736,29 +742,6 @@ function KeyUsageSection() {
       </div>
     </section>
   );
-}
-
-function CurrentKeyPreview() {
-  const rpc = useRpc<typeof rpcContract>();
-  const [preview, setPreview] = useState<string | null>(null);
-  const request = useRef(0);
-
-  const refresh = useCallback(() => {
-    const current = ++request.current;
-    void rpc.call("keyPreview").then(
-      (value) => { if (current === request.current) setPreview(value); },
-      () => { if (current === request.current) setPreview(null); },
-    );
-  }, [rpc]);
-  useRealtime("state-changed", refresh);
-  useEffect(() => {
-    refresh();
-    return () => { request.current++; };
-  }, [refresh]);
-
-  return preview ? (
-    <code data-bb-plugin={PLUGIN_ID} className="mt-1 block font-mono text-xs font-medium text-foreground">{preview}</code>
-  ) : null;
 }
 
 const serviceKinds = ["inference", "commit", "voice"] as const;
@@ -838,9 +821,8 @@ function Configuration() {
   return (
     <div ref={panel} className="space-y-3">
       <style>{`${nativeModelRows} { display: none; }`}</style>
-      {keyControl && createPortal(<CurrentKeyPreview />, keyControl)}
       {keyRow ? createPortal(routingNote, keyRow) : routingNote}
-      <KeyUsageSection />
+      <KeyUsageSection keyControl={keyControl} />
       {serviceKinds.map(kind => (
         <section key={kind}>
           <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>
