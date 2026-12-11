@@ -751,6 +751,23 @@ function Configuration() {
   const [keyControl, setKeyControl] = useState<HTMLDivElement | null>(null);
   const [keyRow, setKeyRow] = useState<HTMLElement | null>(null);
 
+  const rpc = useRpc<typeof rpcContract>();
+  const [hasApiKey, setHasApiKey] = useState(false);
+  const keyCheck = useRef(0);
+
+  const refreshKeyPresence = useCallback(() => {
+    const current = ++keyCheck.current;
+    void rpc.call("status").then(
+      status => { if (current === keyCheck.current) setHasApiKey(status.hasApiKey); },
+      () => { if (current === keyCheck.current) setHasApiKey(false); },
+    );
+  }, [rpc]);
+  useRealtime("key-changed", refreshKeyPresence);
+  useEffect(() => {
+    refreshKeyPresence();
+    return () => { keyCheck.current++; };
+  }, [refreshKeyPresence]);
+
   useLayoutEffect(() => {
     const detail = panel.current?.closest(`[data-testid="plugin-detail-${PLUGIN_ID}"]`);
     if (!detail) return;
@@ -821,14 +838,18 @@ function Configuration() {
   return (
     <div ref={panel} className="space-y-3">
       <style>{`${nativeModelRows} { display: none; }`}</style>
-      {keyRow ? createPortal(routingNote, keyRow) : routingNote}
-      <KeyUsageSection keyControl={keyControl} />
-      {serviceKinds.map(kind => (
-        <section key={kind}>
-          <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>
-          <ServiceSettings kind={kind} />
-        </section>
-      ))}
+      {hasApiKey && (
+        <>
+          {keyRow ? createPortal(routingNote, keyRow) : routingNote}
+          <KeyUsageSection keyControl={keyControl} />
+          {serviceKinds.map(kind => (
+            <section key={kind}>
+              <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>
+              <ServiceSettings kind={kind} />
+            </section>
+          ))}
+        </>
+      )}
     </div>
   );
 }
