@@ -1,6 +1,6 @@
 // OpenRouter's public model catalog and server-side request helpers.
 import { z } from "zod";
-import { reasoningEffortSchema, type CatalogKind, type ReasoningEffort, type ServiceConfig } from "./contract.js";
+import { keyUsageSchema, reasoningEffortSchema, type CatalogKind, type ReasoningEffort, type ServiceConfig } from "./contract.js";
 
 export const OPENROUTER_API_BASE = "https://openrouter.ai/api/v1";
 
@@ -8,6 +8,16 @@ const REQUEST_HEADERS = {
   "HTTP-Referer": "https://getbb.app",
   "X-Title": "BB",
 };
+
+export async function fetchKeyUsage(apiKey: string, signal: AbortSignal) {
+  const response = await fetch(`${OPENROUTER_API_BASE}/key`, {
+    headers: { ...REQUEST_HEADERS, Authorization: `Bearer ${apiKey}` },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw new Error(`OpenRouter key usage request failed (HTTP ${response.status}).`);
+  return z.object({ data: keyUsageSchema }).parse(await response.json()).data;
+}
 
 const rawModelSchema = z.object({
   id: z.string().min(1),

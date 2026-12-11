@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { definePluginApp, UrlLink, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
-import { COMMIT_SERVICE_ID, MODEL_FIELDS, PLUGIN_ID, REQUEST_LIMIT_MS, VOICE_SERVICE_ID, type ReasoningEffort, type ServiceKind } from "./contract";
+import { COMMIT_SERVICE_ID, MODEL_FIELDS, PLUGIN_ID, REQUEST_LIMIT_MS, VOICE_SERVICE_ID, type KeyUsage, type ReasoningEffort, type ServiceKind } from "./contract";
 import type { ModelOption, rpcContract, Status } from "./server";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -664,6 +664,67 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
   );
 }
 
+const usagePeriods = [
+  ["usage_daily", "Today"],
+  ["usage_weekly", "Since Monday"],
+  ["usage_monthly", "This month"],
+  ["usage", "All time"],
+] as const;
+
+function KeyUsageSection() {
+  const rpc = useRpc<typeof rpcContract>();
+  const [usage, setUsage] = useState<KeyUsage | null | "loading" | "error">("loading");
+  const request = useRef(0);
+
+  const refresh = useCallback(() => {
+    const current = ++request.current;
+    setUsage("loading");
+    void rpc.call("keyUsage").then(
+      value => { if (current === request.current) setUsage(value); },
+      () => { if (current === request.current) setUsage("error"); },
+    );
+  }, [rpc]);
+  useRealtime("key-changed", refresh);
+  useEffect(() => {
+    refresh();
+    return () => { request.current++; };
+  }, [refresh]);
+
+  return (
+    <section>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h2 className={headingClass}>Key usage</h2>
+        <a href="https://openrouter.ai/activity" target="_blank" rel="noopener noreferrer" className={`text-sm ${linkClass}`}>
+          OpenRouter Activity
+        </a>
+      </div>
+      <div className={modelPanelClass} aria-live="polite">
+        {usage === "loading" && <p>Loading key usage…</p>}
+        {usage === null && <p>Save an OpenRouter API key to see its usage.</p>}
+        {usage === "error" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p>Could not load key usage from OpenRouter.</p>
+            <Button type="button" variant="outline" size="sm" onClick={refresh}>Retry</Button>
+          </div>
+        )}
+        {usage && typeof usage === "object" && (
+          <>
+            <p className="text-xs text-muted-foreground">Credit spend in USD · UTC periods</p>
+            <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
+              {usagePeriods.map(([field, label]) => (
+                <div key={field}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="break-all font-medium tabular-nums">{formatPrice(usage[field])}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function CurrentKeyPreview() {
   const rpc = useRpc<typeof rpcContract>();
   const [preview, setPreview] = useState<string | null>(null);
@@ -766,6 +827,7 @@ function Configuration() {
       <style>{`${nativeModelRows} { display: none; }`}</style>
       {keyControl && createPortal(<CurrentKeyPreview />, keyControl)}
       {keyRow ? createPortal(routingNote, keyRow) : routingNote}
+      <KeyUsageSection />
       {serviceKinds.map(kind => (
         <section key={kind}>
           <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>

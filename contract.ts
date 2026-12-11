@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+export const keyUsageSchema = z.object({
+  usage_daily: z.number().nonnegative(),
+  usage_weekly: z.number().nonnegative(),
+  usage_monthly: z.number().nonnegative(),
+  usage: z.number().nonnegative(),
+});
+export type KeyUsage = z.infer<typeof keyUsageSchema>;
+
 export const PLUGIN_ID = "openrouter-ai-services";
 export const COMMIT_SERVICE_ID = "openrouter-commit-messages";
 export const VOICE_SERVICE_ID = "openrouter-voice-transcription";

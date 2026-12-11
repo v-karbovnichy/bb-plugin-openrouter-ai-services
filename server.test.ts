@@ -59,6 +59,33 @@ it("uses native model and effort edits after migrating KV, including a reset on 
   });
 });
 
+it("reads only spend totals for the configured key and skips the request when it is cleared", async () => {
+  const totals = { usage_daily: 0, usage_weekly: 0.00002, usage_monthly: 1.25, usage: 8 };
+  const fetch = vi.fn(async () => Response.json({ data: { ...totals, label: "private metadata" } }));
+  vi.stubGlobal("fetch", fetch);
+  const { rpc } = await load();
+  await expect(rpc.callRpc("keyUsage", null)).resolves.toBeNull();
+  for (const apiKey of ["first-key", "second-key"]) {
+    await rpc.setSettings({ apiKey });
+    await expect(rpc.callRpc("keyUsage", null)).resolves.toEqual(totals);
+    expect(fetch).toHaveBeenLastCalledWith("https://openrouter.ai/api/v1/key", expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: `Bearer ${apiKey}` }),
+    }));
+  }
+  await rpc.setSettings({ apiKey: null });
+  await expect(rpc.callRpc("keyUsage", null)).resolves.toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("reports an unavailable or incomplete usage response instead of filling in zero spend", async () => {
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ data: { usage: 1 } })));
+  const { rpc } = await load({ apiKey: "test-key" });
+  await expect(rpc.callRpc("keyUsage", null)).rejects.toThrow("HTTP 401");
+  await expect(rpc.callRpc("keyUsage", null)).rejects.toThrow();
+});
+
 it("masks the saved key and follows replacement and removal", async () => {
   const { rpc } = await load();
   const preview = () => rpc.callRpc("keyPreview", null);

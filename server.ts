@@ -10,6 +10,7 @@ import {
   TEST_REQUEST_LIMIT_MS,
   PLUGIN_ID,
   VOICE_SERVICE_ID,
+  keyUsageSchema,
   reasoningEffortSchema,
   serviceKindSchema,
   testAudioSchema,
@@ -21,6 +22,7 @@ import {
 import {
   completeWithOpenRouter,
   fetchOpenRouterModels,
+  fetchKeyUsage,
   transcribeWithOpenRouter,
   type OpenRouterModel,
 } from "./openrouter.js";
@@ -71,6 +73,7 @@ export type Status = z.infer<typeof statusSchema>;
 
 export const rpcContract = defineRpcContract({
   status: { input: z.null(), output: statusSchema },
+  keyUsage: { input: z.null(), output: keyUsageSchema.nullable() },
   keyPreview: { input: z.null(), output: z.string().nullable() },
   models: {
     input: z.object({ kind: serviceKindSchema, refresh: z.boolean() }).strict(),
@@ -292,10 +295,18 @@ export default async function plugin(bb: BbPluginApi) {
     transcribe: async (audio, { signal, hint }) => (await run("voice", audio, hint, signal, REQUEST_LIMIT_MS.voice)).text,
   });
 
-  settings.onChange(() => bb.realtime.publish(STATE_CHANGED, {}));
+  settings.onChange((next, prev) => {
+    bb.realtime.publish(STATE_CHANGED, {});
+    if (next.apiKey !== prev.apiKey) bb.realtime.publish("key-changed", {});
+  });
 
   bb.rpc.register(rpcContract, {
     status,
+    async keyUsage(_input, context) {
+      const key = (await settings.get()).apiKey?.trim();
+      if (!key) return null;
+      return fetchKeyUsage(key, AbortSignal.any([context.experimental_signal, AbortSignal.timeout(15_000)]));
+    },
     async keyPreview() {
       const key = (await settings.get()).apiKey?.trim();
       if (!key) return null;
