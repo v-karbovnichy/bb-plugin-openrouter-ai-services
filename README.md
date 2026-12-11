@@ -2,7 +2,7 @@
 
 Generate BB thread titles and commit messages, or transcribe voice input, through OpenRouter using your own API key. Requires BB 0.50.1 and Plugin SDK 0.6.157 or later.
 
-Install from the **AI Projects** marketplace with `bb plugin install openrouter-ai-services@aip`.
+Install from GitHub with `bb plugin install https://github.com/v-karbovnichy/bb-plugin-openrouter-ai-services.git`.
 
 1. Open **Settings → Plugins → OpenRouter titles, commits, voice** and save an [OpenRouter API key](https://openrouter.ai/keys).
    **Key usage** shows the key’s OpenRouter credit spend for today, the week since Monday, the current month (all UTC), and all time. Open **OpenRouter Activity** to open the saved key’s page on OpenRouter. The label under the key field comes from OpenRouter.
