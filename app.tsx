@@ -715,7 +715,7 @@ function KeyUsageSection() {
         )}
         {usage && typeof usage === "object" && (
           <>
-            <p className="text-xs text-muted-foreground">Credit spend in USD · UTC periods</p>
+            <p className="text-xs text-muted-foreground">Credit spend in USD (times in UTC)</p>
             <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
               {usagePeriods.map(([field, label]) => (
                 <div key={field}>
