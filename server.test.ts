@@ -56,7 +56,7 @@ it("uses native model and effort edits after migrating KV, including a reset on 
   });
   await rpc.setSettings({ titleModel: null, titleReasoningEffort: null });
   await expect((await reload()).callRpc("status", null)).resolves.toMatchObject({
-    model: DEFAULT_MODEL, reasoningEffort: null, commitModel: "text/commit", transcriptionModel: "voice/native",
+    model: DEFAULT_MODEL, reasoningEffort: "low", commitModel: "text/commit", transcriptionModel: "voice/native",
   });
 });
 

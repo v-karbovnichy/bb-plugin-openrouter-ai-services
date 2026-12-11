@@ -12,8 +12,8 @@ export type KeyUsage = z.infer<typeof keyUsageSchema>;
 export const PLUGIN_ID = "openrouter-ai-services";
 export const COMMIT_SERVICE_ID = "openrouter-commit-messages";
 export const VOICE_SERVICE_ID = "openrouter-voice-transcription";
-export const DEFAULT_MODEL = "google/gemini-2.5-flash-lite";
-export const DEFAULT_TRANSCRIPTION_MODEL = "openai/gpt-4o-mini-transcribe";
+export const DEFAULT_MODEL = "openai/gpt-6-luna";
+export const DEFAULT_TRANSCRIPTION_MODEL = "openai/gpt-transcribe";
 
 // BB uses descriptor labels as the anchors for native configuration rows.
 export const MODEL_FIELDS = {

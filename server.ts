@@ -125,7 +125,7 @@ export default async function plugin(bb: BbPluginApi) {
     ),
   });
   const effortField = (label: string) => ({
-    type: "select" as const, label, default: "default",
+    type: "select" as const, label, default: "low",
     options: ["default", ...reasoningEffortSchema.options],
     experimental_optionLabels: { default: "Model default" },
   });
@@ -165,14 +165,16 @@ export default async function plugin(bb: BbPluginApi) {
   if (await bb.storage.kv.get(migrationKey) !== true) {
     const title = modelId.safeParse(await bb.storage.kv.get(TITLE_MODEL_KEY)).data;
     const voice = modelId.safeParse(await bb.storage.kv.get(VOICE_MODEL_KEY)).data;
-    const effort = reasoningEffortSchema.safeParse(await bb.storage.kv.get(reasoningKey(title ?? DEFAULT_MODEL))).data;
+    // Legacy reasoning was keyed by the model effective in the KV release.
+    const legacyTitleModel = title ?? "google/gemini-2.5-flash-lite";
+    const effort = reasoningEffortSchema.safeParse(await bb.storage.kv.get(reasoningKey(legacyTitleModel))).data;
     const commit = commitSettingsSchema.safeParse(await bb.storage.kv.get(COMMIT_SETTINGS_KEY)).data;
     if (title || voice || effort || commit) {
       await settings.experimental_set({
-        titleModel: title ?? DEFAULT_MODEL, titleReasoningEffort: effort ?? "default",
-        commitModel: commit?.model ?? title ?? DEFAULT_MODEL,
+        titleModel: legacyTitleModel, titleReasoningEffort: effort ?? "default",
+        commitModel: commit?.model ?? legacyTitleModel,
         commitReasoningEffort: (commit ? commit.reasoningEffort : effort) ?? "default",
-        voiceModel: voice ?? DEFAULT_TRANSCRIPTION_MODEL,
+        voiceModel: voice ?? "openai/gpt-4o-mini-transcribe",
       });
     }
     await bb.storage.kv.set(migrationKey, true);
