@@ -7,7 +7,6 @@ export const OPENROUTER_API_BASE = "https://openrouter.ai/api/v1";
 
 const REQUEST_HEADERS = {
   "HTTP-Referer": "https://getbb.app",
-  "X-Title": "BB",
 };
 
 export async function fetchKeyUsage(apiKey: string, signal: AbortSignal) {
