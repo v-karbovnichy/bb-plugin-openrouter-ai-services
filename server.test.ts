@@ -44,7 +44,7 @@ afterEach(async () => {
 it("uses native model and effort edits after migrating KV, including a reset on reload", async () => {
   const { rpc, reload } = await load({ model: "text/old", transcriptionModel: "voice/old" }, "low");
   mockCatalogs(["text/native", "text/commit"], ["voice/native"]);
-  await rpc.callRpc("models", { kind: "inference", refresh: false });
+  await rpc.callRpc("models", { kind: "title", refresh: false });
   await rpc.callRpc("models", { kind: "voice", refresh: false });
   await rpc.setSettings({
     titleModel: "text/native", titleReasoningEffort: "high",
@@ -145,24 +145,24 @@ it("uses the saved model on a cold catalog and applies supported reasoning to th
   await expect(service.complete!("Title", { signal })).resolves.toBe("Test title");
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0]?.[0]).toContain("/chat/completions");
-  await rpc.callRpc("models", { kind: "inference", refresh: false });
+  await rpc.callRpc("models", { kind: "title", refresh: false });
   await rpc.callRpc("setReasoning", { model: "text/a", effort: "low" });
   await expect(rpc.callRpc("setReasoning", { model: "text/a", effort: "high" })).rejects.toThrow("does not support");
-  await expect(rpc.callRpc("test", { kind: "inference", model: "text/b" }))
+  await expect(rpc.callRpc("test", { kind: "title", model: "text/b" }))
     .resolves.toMatchObject({ model: "text/b", reasoningEffort: "low" });
   expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body)))
     .toMatchObject({ model: "text/b", reasoning: { effort: "low" } });
-  await expect(rpc.callRpc("test", { kind: "inference", model: "text/c" }))
+  await expect(rpc.callRpc("test", { kind: "title", model: "text/c" }))
     .resolves.toMatchObject({ model: "text/c", reasoningEffort: null });
   await expect(rpc.callRpc("status", null)).resolves.toMatchObject({ model: "text/a", reasoningEffort: "low" });
-  await expect(rpc.callRpc("setModel", { kind: "inference", model: "text/b" }))
+  await expect(rpc.callRpc("setModel", { kind: "title", model: "text/b" }))
     .resolves.toMatchObject({ model: "text/b", reasoningEffort: "low" });
-  await expect(rpc.callRpc("test", { kind: "inference" }))
+  await expect(rpc.callRpc("test", { kind: "title" }))
     .resolves.toMatchObject({ text: "Test title", model: "text/b", reasoningEffort: "low" });
   expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body)))
     .toMatchObject({ model: "text/b", reasoning: { effort: "low" } });
 
-  await expect(rpc.callRpc("setModel", { kind: "inference", model: "text/c" }))
+  await expect(rpc.callRpc("setModel", { kind: "title", model: "text/c" }))
     .resolves.toMatchObject({ model: "text/c", reasoningEffort: null });
   await service.complete!("Title", { signal });
   expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).not.toHaveProperty("reasoning");
@@ -181,7 +181,7 @@ it("migrates the former shared model and keeps titles and commits independent ac
     model: "text/title", reasoningEffort: "low", commitModel: "text/title", commitReasoningEffort: "low",
   });
   await Promise.all([
-    rpc.callRpc("models", { kind: "inference", refresh: false }),
+    rpc.callRpc("models", { kind: "title", refresh: false }),
     rpc.callRpc("models", { kind: "commit", refresh: false }),
   ]);
   expect(fetch.mock.calls.filter(([url]) => url.includes("/models"))).toHaveLength(1);
@@ -202,7 +202,7 @@ it("migrates the former shared model and keeps titles and commits independent ac
   await expect(rpc.callRpc("test", { kind: "commit", model: "text/title" }))
     .resolves.toMatchObject({ model: "text/title", reasoningEffort: "high" });
   expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body)).messages[0].content).toContain("Git commit message");
-  await rpc.callRpc("setReasoning", { kind: "inference", model: "text/title", effort: null });
+  await rpc.callRpc("setReasoning", { kind: "title", model: "text/title", effort: null });
   const reloadedRpc = await reload();
   await expect(reloadedRpc.callRpc("status", null)).resolves.toMatchObject({
     model: "text/title", reasoningEffort: null, commitModel: "text/commit", commitReasoningEffort: "high",
@@ -210,7 +210,7 @@ it("migrates the former shared model and keeps titles and commits independent ac
 });
 
 it.each([
-  { kind: "inference", field: "reasoningEffort", otherField: "commitReasoningEffort" },
+  { kind: "title", field: "reasoningEffort", otherField: "commitReasoningEffort" },
   { kind: "commit", field: "commitReasoningEffort", otherField: "reasoningEffort" },
 ])("tests and saves a changed $kind reasoning effort on the same model", async ({ kind, field, otherField }) => {
   const fetch = vi.fn(async (_url: string, options?: RequestInit) => options?.method === "POST"
@@ -239,9 +239,9 @@ it.each([
 });
 
 it.each([
-  { mode: "runtime", kind: "inference", limit: 8_000, endpoint: "/chat/completions" },
+  { mode: "runtime", kind: "title", limit: 8_000, endpoint: "/chat/completions" },
   { mode: "runtime", kind: "voice", limit: 70_000, endpoint: "/audio/transcriptions" },
-  { mode: "diagnostic", kind: "inference", limit: 30_000, endpoint: "/chat/completions" },
+  { mode: "diagnostic", kind: "title", limit: 30_000, endpoint: "/chat/completions" },
   { mode: "diagnostic", kind: "commit", limit: 30_000, endpoint: "/chat/completions" },
   { mode: "diagnostic", kind: "voice", limit: 100_000, endpoint: "/audio/transcriptions" },
 ])("aborts a $kind request at the $limit ms $mode deadline", async ({ mode, kind, limit, endpoint }) => {
@@ -260,7 +260,7 @@ it.each([
   const { rpc, service, voiceService } = await load({ apiKey: "test-key" });
   const signal = new AbortController().signal;
   const result = mode === "diagnostic" ? rpc.callRpc("test", { kind })
-    : kind === "inference" ? service.complete!("Title", { signal })
+    : kind === "title" ? service.complete!("Title", { signal })
     : voiceService.transcribe!(new File(["test"], "sample.ogg", { type: "audio/ogg" }), { signal, hint: null });
   const failure = mode === "diagnostic" ? expect(result).resolves.toEqual({ timeoutMs: limit })
     : expect(result).rejects.toThrow(`within ${limit / 1000} seconds`);
@@ -281,7 +281,7 @@ it("lets diagnostics finish beyond the runtime deadline", async () => {
   vi.stubGlobal("fetch", fetch);
   const { rpc } = await load({ apiKey: "test-key" });
 
-  await expect(rpc.callRpc("test", { kind: "inference" })).resolves.toMatchObject({
+  await expect(rpc.callRpc("test", { kind: "title" })).resolves.toMatchObject({
     text: "Slow sample title",
     durationMs: 16_256,
     cost: 0,
@@ -289,7 +289,7 @@ it("lets diagnostics finish beyond the runtime deadline", async () => {
   expect(timeout).toHaveBeenCalledExactlyOnceWith(30_000);
 });
 
-it.each(["inference", "commit", "voice"] as const)("rejects an unknown or wrong-modality %s model without changing settings", async kind => {
+it.each(["title", "commit", "voice"] as const)("rejects an unknown or wrong-modality %s model without changing settings", async kind => {
   mockCatalogs(["text/title"], ["voice/stt"]);
   const { rpc } = await load();
   const before = await rpc.callRpc("status", null);
@@ -304,7 +304,7 @@ it.each(["inference", "commit", "voice"] as const)("rejects an unknown or wrong-
 it("keeps all three model selections across a reload", async () => {
   mockCatalogs(["text/title", "text/commit"], ["voice/new"]);
   const { rpc, reload } = await load();
-  await rpc.callRpc("setModel", { kind: "inference", model: "text/title" });
+  await rpc.callRpc("setModel", { kind: "title", model: "text/title" });
   await rpc.callRpc("setModel", { kind: "commit", model: "text/commit" });
   await rpc.callRpc("setModel", { kind: "voice", model: "voice/new" });
   await expect((await reload()).callRpc("status", null)).resolves.toMatchObject({

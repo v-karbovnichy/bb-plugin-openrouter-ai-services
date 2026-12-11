@@ -36,7 +36,7 @@ describe("OpenRouter request helpers", () => {
         { id: "with-reasoning", supported_parameters: ["reasoning"], reasoning: { supported_efforts: ["low", "max", "new"] } },
       ],
     })));
-    expect(await fetchOpenRouterModels("inference")).toEqual([
+    expect(await fetchOpenRouterModels("title")).toEqual([
       expect.objectContaining({ id: "optional-reasoning", reasoningEfforts: ["off"] }),
       expect.objectContaining({ id: "with-reasoning", reasoningEfforts: ["low", "max"] }),
       expect.objectContaining({ id: "without-reasoning", reasoningEfforts: [] }),
@@ -61,7 +61,7 @@ describe("OpenRouter request helpers", () => {
       expect.objectContaining({ id: "openai/gpt-4o-transcribe", audioSecondPrice: null, promptPrice: 2.5, completionPrice: 10 }),
       expect.objectContaining({ id: "test/unknown-unit", audioSecondPrice: null, promptPrice: null }),
     ]));
-    expect(await fetchOpenRouterModels("inference")).toEqual([
+    expect(await fetchOpenRouterModels("title")).toEqual([
       expect.objectContaining({ audioTokenPrice: 3, promptPrice: 1.5, completionPrice: 9 }),
     ]);
   });

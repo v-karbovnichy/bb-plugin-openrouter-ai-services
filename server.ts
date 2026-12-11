@@ -88,7 +88,7 @@ export const rpcContract = defineRpcContract({
   },
   setReasoning: {
     input: z.object({
-      kind: textKindSchema.default("inference"),
+      kind: textKindSchema.default("title"),
       model: modelId,
       effort: reasoningEffortSchema.nullable(),
     }).strict(),
@@ -136,16 +136,16 @@ export default async function plugin(bb: BbPluginApi) {
       description: "Create a key at https://openrouter.ai/keys.",
       secret: true,
     },
-    titleModel: modelField(MODEL_FIELDS.inference.model, DEFAULT_MODEL, "inference"),
-    titleReasoningEffort: effortField(MODEL_FIELDS.inference.effort),
-    commitModel: modelField(MODEL_FIELDS.commit.model, DEFAULT_MODEL, "inference"),
+    titleModel: modelField(MODEL_FIELDS.title.model, DEFAULT_MODEL, "title"),
+    titleReasoningEffort: effortField(MODEL_FIELDS.title.effort),
+    commitModel: modelField(MODEL_FIELDS.commit.model, DEFAULT_MODEL, "title"),
     commitReasoningEffort: effortField(MODEL_FIELDS.commit.effort),
     voiceModel: modelField(MODEL_FIELDS.voice.model, DEFAULT_TRANSCRIPTION_MODEL, "voice"),
   });
   const pendingCatalogs = new Map<CatalogKind, Promise<OpenRouterModel[]>>();
 
   async function listModels(kind: ServiceKind, refresh = false) {
-    const catalogKind = kind === "voice" ? "voice" : "inference";
+    const catalogKind = kind === "voice" ? "voice" : "title";
     const cached = catalogs.get(catalogKind);
     if (!refresh && cached && Date.now() - cached.fetchedAt < MODEL_CACHE_MS) return cached.models;
     const pending = pendingCatalogs.get(catalogKind);
@@ -216,13 +216,13 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   function compatibleReasoning(model: string, effort: ReasoningEffort | null) {
-    const options = catalogs.get("inference")?.models.find((entry) => entry.id === model)?.reasoningEfforts;
+    const options = catalogs.get("title")?.models.find((entry) => entry.id === model)?.reasoningEfforts;
     return effort && options?.includes(effort) ? effort : null;
   }
 
   async function checkReasoning(model: string, effort: ReasoningEffort | null) {
     if (effort === null) return;
-    await listModels("inference");
+    await listModels("title");
     if (!compatibleReasoning(model, effort)) {
       throw new Error("The selected model does not support this reasoning effort.");
     }
@@ -288,7 +288,7 @@ export default async function plugin(bb: BbPluginApi) {
     id: PLUGIN_ID,
     displayName: "OpenRouter (Titles)",
     status: serviceStatus,
-    complete: async (prompt, { signal }) => (await run("inference", prompt, null, signal, REQUEST_LIMIT_MS.inference)).text,
+    complete: async (prompt, { signal }) => (await run("title", prompt, null, signal, REQUEST_LIMIT_MS.title)).text,
   });
   bb.experimental_aiServices.register({
     id: COMMIT_SERVICE_ID,

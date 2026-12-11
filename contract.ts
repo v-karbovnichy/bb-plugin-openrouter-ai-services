@@ -17,14 +17,14 @@ export const DEFAULT_TRANSCRIPTION_MODEL = "openai/gpt-transcribe";
 
 // BB uses descriptor labels as the anchors for native configuration rows.
 export const MODEL_FIELDS = {
-  inference: { model: "Thread title model", effort: "Thread title reasoning effort" },
+  title: { model: "Thread title model", effort: "Thread title reasoning effort" },
   commit: { model: "Commit message model", effort: "Commit message reasoning effort" },
   voice: { model: "Voice transcription model" },
 } as const;
 
 // Runtime budgets enforced by this plugin and used for latency comparisons.
-export const REQUEST_LIMIT_MS = { inference: 8_000, commit: 8_000, voice: 70_000 };
-export const TEST_REQUEST_LIMIT_MS = { inference: 30_000, commit: 30_000, voice: 100_000 };
+export const REQUEST_LIMIT_MS = { title: 8_000, commit: 8_000, voice: 70_000 };
+export const TEST_REQUEST_LIMIT_MS = { title: 30_000, commit: 30_000, voice: 100_000 };
 export const MAX_TEST_AUDIO_BYTES = 25 * 1024 * 1024;
 export const testAudioMimeSchema = z.enum(["audio/webm", "audio/mp4", "audio/ogg"]);
 export const testAudioSchema = z.object({
@@ -33,7 +33,7 @@ export const testAudioSchema = z.object({
 }).strict();
 export type TestAudio = z.infer<typeof testAudioSchema>;
 
-export const textKindSchema = z.enum(["inference", "commit"]);
+export const textKindSchema = z.enum(["title", "commit"]);
 export const serviceKindSchema = z.enum([...textKindSchema.options, "voice"]);
 export type ServiceKind = z.infer<typeof serviceKindSchema>;
 export type CatalogKind = Exclude<ServiceKind, "commit">;

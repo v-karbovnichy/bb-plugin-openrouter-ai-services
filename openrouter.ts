@@ -57,7 +57,7 @@ export interface OpenRouterModel {
 
 /** The catalog's `output_modalities` filter for each kind; it lists only text models by default. */
 const OUTPUT_MODALITIES: Record<CatalogKind, string> = {
-  inference: "text",
+  title: "text",
   voice: "transcription",
 };
 

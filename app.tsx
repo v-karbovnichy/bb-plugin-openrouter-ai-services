@@ -53,7 +53,7 @@ const keyUrl = "https://openrouter.ai/keys";
 const aiServicesUrl = "/settings/ai-services";
 const linkClass = "text-primary underline underline-offset-4";
 const serviceTasks = {
-  inference: { task: "thread-title", serviceId: PLUGIN_ID, description: "for thread titles" },
+  title: { task: "thread-title", serviceId: PLUGIN_ID, description: "for thread titles" },
   commit: { task: "commit-message", serviceId: COMMIT_SERVICE_ID, description: "for commits" },
   voice: { task: "voice", serviceId: VOICE_SERVICE_ID, description: "for transcription" },
 } as const;
@@ -744,7 +744,7 @@ function KeyUsageSection({ keyControl }: { keyControl: HTMLElement | null }) {
   );
 }
 
-const serviceKinds = ["inference", "commit", "voice"] as const;
+const serviceKinds = ["title", "commit", "voice"] as const;
 
 function Configuration() {
   const panel = useRef<HTMLDivElement>(null);
