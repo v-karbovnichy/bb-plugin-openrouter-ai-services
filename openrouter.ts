@@ -1,6 +1,7 @@
 // OpenRouter's public model catalog and server-side request helpers.
+import { createHash } from "node:crypto";
 import { z } from "zod";
-import { keyUsageSchema, reasoningEffortSchema, type CatalogKind, type ReasoningEffort, type ServiceConfig } from "./contract.js";
+import { keyUsageTotalsSchema, reasoningEffortSchema, type CatalogKind, type ReasoningEffort, type ServiceConfig } from "./contract.js";
 
 export const OPENROUTER_API_BASE = "https://openrouter.ai/api/v1";
 
@@ -16,7 +17,9 @@ export async function fetchKeyUsage(apiKey: string, signal: AbortSignal) {
     signal,
   });
   if (!response.ok) throw new Error(`OpenRouter key usage request failed (HTTP ${response.status}).`);
-  return z.object({ data: keyUsageSchema }).parse(await response.json()).data;
+  const { data } = z.object({ data: keyUsageTotalsSchema }).parse(await response.json());
+  // OpenRouter resolves SHA-256 key hashes in api_key_id analytics filters.
+  return { ...data, keyHash: createHash("sha256").update(apiKey).digest("hex") };
 }
 
 const rawModelSchema = z.object({

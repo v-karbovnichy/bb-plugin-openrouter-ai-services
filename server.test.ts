@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL } from "./contract.js";
@@ -59,7 +60,7 @@ it("uses native model and effort edits after migrating KV, including a reset on 
   });
 });
 
-it("reads only spend totals for the configured key and skips the request when it is cleared", async () => {
+it("returns spend and the current key’s analytics identifier, including after key rotation", async () => {
   const totals = { usage_daily: 0, usage_weekly: 0.00002, usage_monthly: 1.25, usage: 8 };
   const fetch = vi.fn(async () => Response.json({ data: { ...totals, label: "private metadata" } }));
   vi.stubGlobal("fetch", fetch);
@@ -67,7 +68,9 @@ it("reads only spend totals for the configured key and skips the request when it
   await expect(rpc.callRpc("keyUsage", null)).resolves.toBeNull();
   for (const apiKey of ["first-key", "second-key"]) {
     await rpc.setSettings({ apiKey });
-    await expect(rpc.callRpc("keyUsage", null)).resolves.toEqual(totals);
+    await expect(rpc.callRpc("keyUsage", null)).resolves.toEqual({
+      ...totals, keyHash: createHash("sha256").update(apiKey).digest("hex"),
+    });
     expect(fetch).toHaveBeenLastCalledWith("https://openrouter.ai/api/v1/key", expect.objectContaining({
       headers: expect.objectContaining({ Authorization: `Bearer ${apiKey}` }),
     }));

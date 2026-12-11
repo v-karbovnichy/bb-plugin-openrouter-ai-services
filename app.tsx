@@ -700,9 +700,16 @@ function KeyUsageSection() {
     <section>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 className={headingClass}>Key usage</h2>
-        <a href="https://openrouter.ai/activity" target="_blank" rel="noopener noreferrer" className={`text-sm ${linkClass}`}>
-          OpenRouter Activity
-        </a>
+        {usage && typeof usage === "object" && (
+          <a
+            href={`https://openrouter.ai/activity/explore?metric=total_usage&dimension=api_key_id&filter_field=api_key_id&filter_op=eq&filter_value=${usage.keyHash}&granularity=day&rank_by=total_usage`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`text-sm ${linkClass}`}
+          >
+            OpenRouter Activity
+          </a>
+        )}
       </div>
       <div className={modelPanelClass} aria-live="polite">
         {usage === "loading" && <p>Loading key usage…</p>}
