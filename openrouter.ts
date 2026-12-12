@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { keyUsageTotalsSchema, reasoningEffortSchema, type CatalogKind, type ReasoningEffort, type ServiceConfig } from "./contract.js";
 
+import pricingUnits from "./transcription-pricing-units.json";
+
+const transcriptionUnits = z.record(z.string(), z.enum(["second", "minute", "hour", "token", "free"])).parse(pricingUnits);
+const secondsPerUnit = { second: 1, minute: 60, hour: 3600 };
+
 export const OPENROUTER_API_BASE = "https://openrouter.ai/api/v1";
 
 const REQUEST_HEADERS = {
@@ -61,44 +66,6 @@ const OUTPUT_MODALITIES: Record<CatalogKind, string> = {
   voice: "transcription",
 };
 
-// The public catalog puts STT pricing in "prompt" without a unit. The unit
-// for each of these models comes from its pricing page on openrouter.ai.
-// Rates themselves always come from the catalog.
-const STT_SECONDS_PER_UNIT = new Map([
-  ["assemblyai/universal-3-5-pro", 1],
-  ["assemblyai/universal-3-6-pro", 1],
-  ["deepgram/nova-3", 1],
-  ["elevenlabs/scribe-v2", 1],
-  ["elevenlabs/scribe-v2-medical", 1],
-  ["fish-audio/transcribe-1", 1],
-  ["fish-audio/transcribe-1-pro", 1],
-  ["google/chirp-3", 1],
-  ["meta/muse-voice-transcribe-1.0", 1],
-  ["microsoft/mai-transcribe-1.5", 3_600],
-  ["microsoft/mai-transcribe-2", 3_600],
-  ["mistralai/voxtral-mini-3b-2507", 1],
-  ["mistralai/voxtral-mini-transcribe", 1],
-  ["mistralai/voxtral-mini-transcribe-3-0", 1],
-  ["mistralai/voxtral-small-24b-2507-stt", 1],
-  ["mistralai/voxtral-small-transcribe-3-0", 1],
-  ["moondream/parakeet-ultra", 1],
-  ["nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b", 1],
-  ["nvidia/nemotron-3.5-transcribe", 1],
-  ["nvidia/parakeet-tdt-0.6b-v3", 1],
-  ["openai/gpt-transcribe", 1],
-  ["openai/whisper-1", 1],
-  ["openai/whisper-large-v3", 1],
-  ["openai/whisper-large-v3-turbo", 1],
-  ["qwen/qwen3-asr-0.6b", 1],
-  ["qwen/qwen3-asr-1.7b", 1],
-  ["x-ai/grok-stt-2.0", 1],
-]);
-const TOKEN_PRICED_STT = new Set([
-  "google/gemini-3.5-transcribe",
-  "openai/gpt-4o-mini-transcribe",
-  "openai/gpt-4o-transcribe",
-]);
-
 /** Fetch OpenRouter's public catalog and keep the models that serve `kind`. */
 export async function fetchOpenRouterModels(
   kind: CatalogKind,
@@ -128,17 +95,22 @@ export async function fetchOpenRouterModels(
 
 function toModel(raw: RawModel, kind: CatalogKind): OpenRouterModel {
   const voice = kind === "voice";
-  const tokenPricing = !voice || TOKEN_PRICED_STT.has(raw.id);
-  const secondsPerUnit = voice ? STT_SECONDS_PER_UNIT.get(raw.id) : undefined;
-  const prompt = readRate(raw.pricing?.prompt);
+  const unit = voice ? transcriptionUnits[raw.id] : "token";
+  const rate = readRate(raw.pricing?.prompt);
+  let audioSecondPrice: number | null = null;
+  if (rate !== null && (unit === "second" || unit === "minute" || unit === "hour")) {
+    audioSecondPrice = rate / secondsPerUnit[unit];
+  } else if (unit === "free" && rate === 0 && readRate(raw.pricing?.completion) === 0) {
+    audioSecondPrice = 0;
+  }
   return {
     id: raw.id,
     name: raw.name ?? raw.id,
     contextLength: raw.context_length || null,
-    promptPrice: tokenPricing ? readRate(raw.pricing?.prompt, 1_000_000) : null,
-    completionPrice: tokenPricing ? readRate(raw.pricing?.completion, 1_000_000) : null,
+    promptPrice: unit === "token" ? readRate(raw.pricing?.prompt, 1_000_000) : null,
+    completionPrice: unit === "token" ? readRate(raw.pricing?.completion, 1_000_000) : null,
+    audioSecondPrice,
     audioTokenPrice: readRate(raw.pricing?.audio, 1_000_000),
-    audioSecondPrice: secondsPerUnit && prompt !== null ? prompt / secondsPerUnit : null,
     reasoningEfforts: voice ? [] : reasoningOptions(raw),
   };
 }
@@ -205,7 +177,6 @@ export function audioFormatFor(filename: string, mimeType: string): string {
   return (extension && AUDIO_FORMATS.get(extension)) || mimeFormat || "webm";
 }
 
-/** Whisper reads only the last 224 tokens of a prompt, and longer ones bill more input tokens. */
 const MAX_TRANSCRIPTION_PROMPT_CHARS = 1_000;
 
 /** BB's transcription context is the composer text before the cursor; keep its end, from a word boundary. */
@@ -218,11 +189,6 @@ export function transcriptionPromptTail(prompt: string | null): string | null {
   return (boundary === -1 ? tail : tail.slice(boundary)).trim();
 }
 
-/**
- * OpenRouter's JSON transcription body has no prompt field, so the context
- * goes under `provider.options` for the providers whose transcription APIs
- * take one. OpenRouter forwards only the serving provider's options.
- */
 export function buildTranscriptionRequest(
   input: { base64: string; filename: string; mimeType: string; hint: string | null },
   config: Pick<ServiceConfig, "transcriptionModel">,
@@ -231,7 +197,7 @@ export function buildTranscriptionRequest(
   return {
     model: config.transcriptionModel,
     input_audio: { data: input.base64, format: audioFormatFor(input.filename, input.mimeType) },
-    ...(prompt === null ? {} : { provider: { options: { openai: { prompt }, groq: { prompt } } } }),
+    ...(prompt === null ? {} : { prompt }),
   };
 }
 

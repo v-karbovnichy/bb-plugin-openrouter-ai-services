@@ -10,13 +10,11 @@ Install from GitHub with `bb plugin install https://github.com/v-karbovnichy/bb-
 3. Use **Test it right here** to generate sample titles or commit messages, or transcribe a built-in clip or microphone recording. Run a test once, five times, or ten times. Each diagnostic request times out after 30 seconds for text or 100 seconds for voice. The series lists each response or error and counts timeouts at their limit in the latency statistics. Diagnostics compare latency with the 8-second text or 70-second voice limit. Cost comes from OpenRouter. If some attempts have no reported cost, the result shows the known subtotal and its coverage.
 4. Click **Set the plugin in BB AI Services** in each group you want to route through OpenRouter. You can also select **OpenRouter (Titles)**, **OpenRouter (Commit messages)**, and **OpenRouter (Voice transcription)** in **Settings → AI services**. BB lists both text services for titles and commits. Choose the service named for the task.
 
-If you used `openrouter-helpers`, install the new plugin alongside it, re-enter your API key, copy your model and reasoning selections, and select the new services before disabling the old plugin. BB stores settings and secrets per plugin ID.
-
-If voice input was previously assigned to **OpenRouter (Titles & voice)**, select **OpenRouter (Voice transcription)**. The saved transcription model carries over.
-
-BB stores the key as a server-side secret. Prompts and audio go to OpenRouter and the serving provider, and requests are billed to your API key. A transcription hint, when present, is sent to OpenAI or Groq for vocabulary context.
+BB stores the key as a server-side secret. Prompts and audio go to OpenRouter and the serving provider, and requests are billed to your API key. When you start dictating in the BB composer, up to 1,000 characters of draft text before the cursor are sent with the audio as an optional transcription prompt.
 
 ## Development
+
+Transcription rates come from the OpenRouter model catalog. To add a billing unit, compare the model page’s headline rate with the API’s `pricing.prompt` (and `completion` for token pricing), then update [transcription-pricing-units.json](transcription-pricing-units.json) before building the next release. Models without a verified unit remain selectable.
 
 From this directory:
 

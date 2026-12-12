@@ -43,27 +43,35 @@ describe("OpenRouter request helpers", () => {
     ]);
   });
 
-  it("uses documented units for audio prices and leaves unknown units unlabelled", async () => {
+  it("uses catalog token rates and omits STT prices with unspecified units", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json({ data: [
-        { id: "openai/gpt-transcribe", pricing: { prompt: "0.000075", completion: "0" } },
-        { id: "microsoft/mai-transcribe-2", pricing: { prompt: "0.1", completion: "0" } },
-        { id: "openai/gpt-4o-transcribe", pricing: { prompt: "0.0000025", completion: "0.00001" } },
-        { id: "test/unknown-unit", pricing: { prompt: "0.000075", completion: "0" } },
+        { id: "openai/gpt-transcribe", pricing: { prompt: "0.00009", completion: "0" } },
+        { id: "microsoft/mai-transcribe-2", pricing: { prompt: "0.18", completion: "0" } },
+        { id: "openai/gpt-4o-transcribe", pricing: { prompt: "0.000002", completion: "0.00001" } },
+        { id: "fish-audio/transcribe-2-pro:free", pricing: { prompt: "0", completion: "0" } },
+        { id: "test/speech", pricing: { prompt: "0.1", completion: "0" } },
       ] }))
       .mockResolvedValueOnce(Response.json({ data: [
-        { id: "google/gemini-3.5-flash", pricing: { prompt: "0.0000015", completion: "0.000009", audio: "0.000003" } },
+        { id: "test/multimodal", pricing: { prompt: "0.0000015", completion: "0.000009", audio: "0.000003" } },
+        { id: "test/no-audio-rate", pricing: { prompt: "0.000008", completion: "0.00004" } },
+        { id: "test/free", pricing: { prompt: "0", completion: "0" } },
+        { id: "test/routed", pricing: { prompt: "-1", completion: "-1" } },
       ] }));
     vi.stubGlobal("fetch", fetch);
     expect(await fetchOpenRouterModels("voice")).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "openai/gpt-transcribe", audioSecondPrice: 0.000075, promptPrice: null }),
-      expect.objectContaining({ id: "microsoft/mai-transcribe-2", audioSecondPrice: 0.1 / 3600 }),
-      expect.objectContaining({ id: "openai/gpt-4o-transcribe", audioSecondPrice: null, promptPrice: 2.5, completionPrice: 10 }),
-      expect.objectContaining({ id: "test/unknown-unit", audioSecondPrice: null, promptPrice: null }),
+      expect.objectContaining({ id: "test/speech", audioSecondPrice: null, promptPrice: null, completionPrice: null }),
+      expect.objectContaining({ id: "openai/gpt-transcribe", audioSecondPrice: 0.00009 }),
+      expect.objectContaining({ id: "microsoft/mai-transcribe-2", audioSecondPrice: 0.18 / 3600 }),
+      expect.objectContaining({ id: "openai/gpt-4o-transcribe", audioSecondPrice: null, promptPrice: 2, completionPrice: 10 }),
+      expect.objectContaining({ id: "fish-audio/transcribe-2-pro:free", audioSecondPrice: 0 }),
     ]));
-    expect(await fetchOpenRouterModels("title")).toEqual([
-      expect.objectContaining({ audioTokenPrice: 3, promptPrice: 1.5, completionPrice: 9 }),
-    ]);
+    expect(await fetchOpenRouterModels("title")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "test/multimodal", audioTokenPrice: 3, promptPrice: 1.5, completionPrice: 9 }),
+      expect.objectContaining({ id: "test/no-audio-rate", audioTokenPrice: null, promptPrice: 8, completionPrice: 40 }),
+      expect.objectContaining({ id: "test/free", promptPrice: 0, completionPrice: 0 }),
+      expect.objectContaining({ id: "test/routed", promptPrice: null, completionPrice: null }),
+    ]));
   });
 
   it("rejects HTTP errors, an embedded provider error and a blank completion", async () => {
@@ -91,7 +99,7 @@ describe("OpenRouter request helpers", () => {
     expect(JSON.parse(options.body)).toEqual({
       model: "test/voice",
       input_audio: { data: "dGVzdA==", format: "ogg" },
-      provider: { options: { openai: { prompt: "BB" }, groq: { prompt: "BB" } } },
+      prompt: "BB",
     });
   });
 });

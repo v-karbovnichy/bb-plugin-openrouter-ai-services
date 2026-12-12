@@ -32,7 +32,6 @@ const samplePreviewUrl = `data:${TEST_CLIP.mimeType};base64,${TEST_CLIP.base64}`
 
 const priceFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 });
 const costCentsFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 7 });
-const audioRateFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const contextFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 0 });
 const timingFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 const testOptions = [
@@ -67,28 +66,24 @@ function formatCostInCents(usd: number) {
   return cents > 0 && cents < 0.0000001 ? "<0.0000001¢" : `${costCentsFormat.format(cents)}¢`;
 }
 
-function formatAudioRate(usdPerSecond: number) {
-  const centsPerMinute = usdPerSecond * 60 * 100;
-  const rate = centsPerMinute > 0 && centsPerMinute < 0.001 ? "<0.001" : audioRateFormat.format(centsPerMinute);
-  return `${rate}¢/min`;
-}
-
-function modelDetails(model: ModelOption, voice: boolean): string {
+function modelDetails(model: ModelOption): string {
   const tokens = model.contextLength;
   const context = tokens === null ? "" : `${contextFormat.format(tokens)} ctx`;
   const prices = [
-    [model.audioTokenPrice, "/M audio input"],
-    [model.promptPrice, "/M input"],
-    [model.completionPrice, "/M output"],
+    [model.audioTokenPrice, "/M audio input tokens"],
+    [model.promptPrice, "/M input tokens"],
+    [model.completionPrice, "/M output tokens"],
   ] as const;
   const rates = prices.flatMap(([price, unit]) => price == null ? [] : [`${formatPrice(price)}${unit}`]);
-  if (model.audioSecondPrice != null) rates.unshift(formatAudioRate(model.audioSecondPrice));
-  return [model.id, context, ...(rates.length ? rates : [voice ? "Price unavailable" : "Variable price"])]
+  if (model.audioSecondPrice !== null) {
+    rates.unshift(model.audioSecondPrice === 0 ? "Free" : `from ${formatCostInCents(model.audioSecondPrice * 60)}/min`);
+  }
+  return [model.id, context, ...rates]
     .filter(Boolean).join(" · ");
 }
 
-function modelLabel(model: ModelOption, voice: boolean): string {
-  return `${model.name} (${modelDetails(model, voice)})`;
+function modelLabel(model: ModelOption): string {
+  return `${model.name} (${modelDetails(model)})`;
 }
 
 function testCostSummary(costs: number[], attemptCount: number) {
@@ -339,10 +334,10 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
   useRealtime("state-changed", refreshStatus);
 
   const savedId = (voice ? status?.transcriptionModel
-    : kind === "commit" ? status?.commitModel : status?.model) ?? "";
+    : kind === "commit" ? status?.commitModel : status?.titleModel) ?? "";
   const candidateId = draftModel ?? savedId;
   const candidate = models.find((model) => model.id === candidateId);
-  const savedEffort = (kind === "commit" ? status?.commitReasoningEffort : status?.reasoningEffort) ?? null;
+  const savedEffort = (kind === "commit" ? status?.commitReasoningEffort : status?.titleReasoningEffort) ?? null;
   const reasoningOptions = candidate?.reasoningEfforts ?? [];
   const effortOverride = draftReasoning?.model === candidateId ? draftReasoning.effort : undefined;
   const inheritedEffort = candidateId === savedId || (savedEffort && reasoningOptions.includes(savedEffort))
@@ -364,7 +359,7 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
   const sortOptions = [
     { order: "name", label: "A", hint: "Sort alphabetically by model name" },
     { order: "price", label: "$", hint: voice
-      ? "Sort by audio price per minute, lowest first. Models without a rate per minute are last."
+      ? "Sort by price per minute, lowest first. Models without a per-minute rate are last."
       : "Sort by input price, lowest first. Models without an input price are last." },
   ] as const;
   const hasAudio = useSample || microphone.recording !== null;
@@ -482,12 +477,12 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
           >
             {!filtered.some((model) => model.id === candidateId) && (
               <option value={candidateId} hidden>
-                {candidate ? modelLabel(candidate, voice) : candidateId || "Loading settings…"}
+                {candidate ? modelLabel(candidate) : candidateId || "Loading settings…"}
               </option>
             )}
             {filtered.map((model) => (
               <option key={model.id} value={model.id}>
-                {modelLabel(model, voice)}
+                {modelLabel(model)}
               </option>
             ))}
           </select>
@@ -527,6 +522,10 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
             ))}
           </div>
         </div>
+        {candidate && (
+          <a className={linkClass} href={`https://openrouter.ai/${candidate.id.split("/").map(encodeURIComponent).join("/")}`}
+            target="_blank" rel="noopener noreferrer">View pricing on OpenRouter</a>
+        )}
       </div>
       {savedId && !loadingModels && !catalogError && !models.some(model => model.id === savedId) && (
         <p role="status" className="text-muted-foreground">Saved model {savedId} is absent from this catalog. Choose a replacement to update it.</p>
