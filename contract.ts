@@ -15,13 +15,6 @@ export const VOICE_SERVICE_ID = "openrouter-voice-transcription";
 export const DEFAULT_MODEL = "openai/gpt-6-luna";
 export const DEFAULT_TRANSCRIPTION_MODEL = "openai/gpt-transcribe";
 
-// BB uses descriptor labels as the anchors for native configuration rows.
-export const MODEL_FIELDS = {
-  title: { model: "Thread title model", effort: "Thread title reasoning effort" },
-  commit: { model: "Commit message model", effort: "Commit message reasoning effort" },
-  voice: { model: "Voice transcription model" },
-} as const;
-
 // Runtime budgets enforced by this plugin and used for latency comparisons.
 export const REQUEST_LIMIT_MS = { title: 8_000, commit: 8_000, voice: 70_000 };
 export const TEST_REQUEST_LIMIT_MS = { title: 30_000, commit: 30_000, voice: 100_000 };

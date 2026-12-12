@@ -5,7 +5,6 @@ import {
   DEFAULT_MODEL,
   DEFAULT_TRANSCRIPTION_MODEL,
   MAX_TEST_AUDIO_BYTES,
-  MODEL_FIELDS,
   REQUEST_LIMIT_MS,
   TEST_REQUEST_LIMIT_MS,
   PLUGIN_ID,
@@ -96,20 +95,6 @@ export const rpcContract = defineRpcContract({
 
 export default async function plugin(bb: BbPluginApi) {
   const catalogs = new Map<CatalogKind, { models: OpenRouterModel[]; fetchedAt: number }>();
-  // BB validates descriptor defaults synchronously, before a catalog is available.
-  let definingSettings = true;
-  const modelField = (label: string, defaultModel: string, kind: CatalogKind) => ({
-    type: "string" as const, label, default: defaultModel,
-    experimental_schema: modelId.refine(
-      id => definingSettings || catalogs.get(kind)?.models.some(model => model.id === id),
-      "Choose a model from the OpenRouter catalog for this service.",
-    ),
-  });
-  const effortField = (label: string) => ({
-    type: "select" as const, label, default: "low",
-    options: ["default", ...reasoningEffortSchema.options],
-    experimental_optionLabels: { default: "Model default" },
-  });
   const settings = bb.settings.define({
     apiKey: {
       type: "string",
@@ -117,13 +102,7 @@ export default async function plugin(bb: BbPluginApi) {
       description: "Create a key at https://openrouter.ai/keys.",
       secret: true,
     },
-    titleModel: modelField(MODEL_FIELDS.title.model, DEFAULT_MODEL, "title"),
-    titleReasoningEffort: effortField(MODEL_FIELDS.title.effort),
-    commitModel: modelField(MODEL_FIELDS.commit.model, DEFAULT_MODEL, "title"),
-    commitReasoningEffort: effortField(MODEL_FIELDS.commit.effort),
-    transcriptionModel: modelField(MODEL_FIELDS.voice.model, DEFAULT_TRANSCRIPTION_MODEL, "voice"),
   });
-  definingSettings = false;
 
   const pendingCatalogs = new Map<CatalogKind, Promise<OpenRouterModel[]>>();
 
@@ -149,15 +128,25 @@ export default async function plugin(bb: BbPluginApi) {
     return fetchKeyUsage(key, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
   }
 
+  async function readTextSelection(kind: "title" | "commit") {
+    return await bb.storage.kv.get<{ model: string; effort: ReasoningEffort | null }>(`selection.${kind}`)
+      ?? { model: DEFAULT_MODEL, effort: "low" as const };
+  }
+
   async function getConfig() {
-    const values = await settings.get();
+    const [{ apiKey }, title, commit, voice] = await Promise.all([
+      settings.get(),
+      readTextSelection("title"),
+      readTextSelection("commit"),
+      bb.storage.kv.get<string>("selection.voice"),
+    ]);
     return {
-      apiKey: values.apiKey?.trim() ?? "",
-      titleModel: values.titleModel,
-      titleReasoningEffort: reasoningEffortSchema.safeParse(values.titleReasoningEffort).data ?? null,
-      commitModel: values.commitModel,
-      commitReasoningEffort: reasoningEffortSchema.safeParse(values.commitReasoningEffort).data ?? null,
-      transcriptionModel: values.transcriptionModel,
+      apiKey: apiKey?.trim() ?? "",
+      titleModel: title.model,
+      titleReasoningEffort: title.effort,
+      commitModel: commit.model,
+      commitReasoningEffort: commit.effort,
+      transcriptionModel: voice ?? DEFAULT_TRANSCRIPTION_MODEL,
     };
   }
 
@@ -282,22 +271,18 @@ export default async function plugin(bb: BbPluginApi) {
         throw new Error("Choose a model from the OpenRouter catalog for this service.");
       }
       if (kind === "voice") {
-        await settings.experimental_set({ transcriptionModel: model });
+        await bb.storage.kv.set("selection.voice", model);
       } else {
         const { effort } = input;
         if (effort !== undefined) await checkReasoning(model, effort);
         await writeTextSettings(async () => {
-          const config = await getConfig();
-          const isCommit = kind === "commit";
-          const previousModel = isCommit ? config.commitModel : config.titleModel;
-          const previousEffort = isCommit ? config.commitReasoningEffort : config.titleReasoningEffort;
+          const previous = await readTextSelection(kind);
           const nextEffort = effort !== undefined ? effort
-            : model === previousModel ? previousEffort : compatibleReasoning(model, previousEffort);
-          await settings.experimental_set(isCommit
-            ? { commitModel: model, commitReasoningEffort: nextEffort ?? "default" }
-            : { titleModel: model, titleReasoningEffort: nextEffort ?? "default" });
+            : model === previous.model ? previous.effort : compatibleReasoning(model, previous.effort);
+          await bb.storage.kv.set(`selection.${kind}`, { model, effort: nextEffort });
         });
       }
+      bb.realtime.publish(STATE_CHANGED, {});
       return status();
     },
     async test(input, context) {

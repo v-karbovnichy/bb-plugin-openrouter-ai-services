@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { definePluginApp, UrlLink, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
-import { COMMIT_SERVICE_ID, MODEL_FIELDS, PLUGIN_ID, REQUEST_LIMIT_MS, VOICE_SERVICE_ID, type KeyUsage, type ReasoningEffort, type ServiceKind } from "./contract";
+import { COMMIT_SERVICE_ID, PLUGIN_ID, REQUEST_LIMIT_MS, VOICE_SERVICE_ID, type KeyUsage, type ReasoningEffort, type ServiceKind } from "./contract";
 import type { ModelOption, rpcContract, Status } from "./server";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -23,10 +23,6 @@ const REASONING_LABELS: Record<ReasoningEffort, string> = {
 const modelPanelClass = "space-y-3 rounded-lg border border-border bg-card px-4 py-3.5 text-sm";
 const selectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
 const headingClass = "flex min-h-6 items-center text-sm font-medium text-foreground";
-// The catalog panels provide the controls for these persisted BB settings.
-const nativeModelRows = Object.values(MODEL_FIELDS).flatMap(Object.values)
-  .map(label => `[data-testid="plugin-detail-${PLUGIN_ID}"] [data-settings-anchor="${label}"]`)
-  .join(", ");
 const setupButtonClass = "h-auto min-h-9 w-full whitespace-normal px-2 py-1 sm:w-auto sm:px-4";
 const samplePreviewUrl = `data:${TEST_CLIP.mimeType};base64,${TEST_CLIP.base64}`;
 
@@ -52,9 +48,9 @@ const keyUrl = "https://openrouter.ai/keys";
 const aiServicesUrl = "/settings/ai-services";
 const linkClass = "text-primary underline underline-offset-4";
 const serviceTasks = {
-  title: { task: "thread-title", serviceId: PLUGIN_ID, description: "for thread titles" },
-  commit: { task: "commit-message", serviceId: COMMIT_SERVICE_ID, description: "for commits" },
-  voice: { task: "voice", serviceId: VOICE_SERVICE_ID, description: "for transcription" },
+  title: { heading: "Thread title model", task: "thread-title", serviceId: PLUGIN_ID, description: "for thread titles" },
+  commit: { heading: "Commit message model", task: "commit-message", serviceId: COMMIT_SERVICE_ID, description: "for commits" },
+  voice: { heading: "Voice transcription model", task: "voice", serviceId: VOICE_SERVICE_ID, description: "for transcription" },
 } as const;
 
 function formatPrice(usd: number) {
@@ -841,14 +837,13 @@ function Configuration() {
   );
   return (
     <div ref={panel} className="space-y-3">
-      <style>{`${nativeModelRows} { display: none; }`}</style>
       {hasApiKey && (
         <>
           {keyRow ? createPortal(routingNote, keyRow) : routingNote}
           <KeyUsageSection keyControl={keyControl} />
           {serviceKinds.map(kind => (
             <section key={kind}>
-              <h2 className={headingClass}>{MODEL_FIELDS[kind].model}</h2>
+              <h2 className={headingClass}>{serviceTasks[kind].heading}</h2>
               <ServiceSettings kind={kind} />
             </section>
           ))}
