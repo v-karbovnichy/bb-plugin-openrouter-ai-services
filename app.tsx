@@ -338,6 +338,10 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
     : kind === "commit" ? status?.commitModel : status?.titleModel) ?? "";
   const candidateId = draftModel ?? savedId;
   const candidate = models.find((model) => model.id === candidateId);
+  const pricingLink = candidate && (
+    <a className={`ml-auto text-right ${linkClass}`} href={`https://openrouter.ai/${candidate.id.split("/").map(encodeURIComponent).join("/")}`}
+      target="_blank" rel="noopener noreferrer">View pricing on OpenRouter</a>
+  );
   const savedEffort = (kind === "commit" ? status?.commitReasoningEffort : status?.titleReasoningEffort) ?? null;
   const reasoningOptions = candidate?.reasoningEfforts ?? [];
   const effortOverride = draftReasoning?.model === candidateId ? draftReasoning.effort : undefined;
@@ -546,10 +550,7 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
               </select>
             </div>
           )}
-          {candidate && (
-            <a className={`ml-auto text-right ${linkClass}`} href={`https://openrouter.ai/${candidate.id.split("/").map(encodeURIComponent).join("/")}`}
-              target="_blank" rel="noopener noreferrer">View pricing on OpenRouter</a>
-          )}
+          {!voice && pricingLink}
         </div>
       </div>
       {savedId && !loadingModels && !catalogError && !models.some(model => model.id === savedId) && (
@@ -597,6 +598,7 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
             >
               Use sample clip
             </Button>
+            {pricingLink}
           </div>
           {(useSample || microphone.previewUrl) && (
             <div className="space-y-1">
