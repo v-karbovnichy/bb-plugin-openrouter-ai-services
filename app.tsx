@@ -752,21 +752,35 @@ function Configuration() {
   const [keyRow, setKeyRow] = useState<HTMLElement | null>(null);
 
   const rpc = useRpc<typeof rpcContract>();
+  const sdk = useSdk();
   const [hasApiKey, setHasApiKey] = useState(false);
-  const keyCheck = useRef(0);
 
-  const refreshKeyPresence = useCallback(() => {
-    const current = ++keyCheck.current;
-    void rpc.call("status").then(
-      status => { if (current === keyCheck.current) setHasApiKey(status.hasApiKey); },
-      () => { if (current === keyCheck.current) setHasApiKey(false); },
-    );
-  }, [rpc]);
-  useRealtime("key-changed", refreshKeyPresence);
   useEffect(() => {
-    refreshKeyPresence();
-    return () => { keyCheck.current++; };
-  }, [refreshKeyPresence]);
+    let latest = 0;
+    function refresh() {
+      const request = ++latest;
+      void rpc.call("status").then(
+        status => { if (request === latest) setHasApiKey(status.hasApiKey); },
+        // A settings save can temporarily unload the RPC handler. BB sends
+        // another plugins-changed event once the replacement is ready.
+        () => {},
+      );
+    }
+    const unsubscribe = sdk.subscribe({
+      event: "system:changed",
+      callback: event => { if (event.changes.includes("plugins-changed")) refresh(); },
+    });
+    const disconnect = sdk.subscribe({
+      event: "realtime:connection",
+      callback: event => { if (event.reconnected) refresh(); },
+    });
+    refresh();
+    return () => {
+      latest++;
+      unsubscribe();
+      disconnect();
+    };
+  }, [rpc, sdk]);
 
   useLayoutEffect(() => {
     const detail = panel.current?.closest(`[data-testid="plugin-detail-${PLUGIN_ID}"]`);
