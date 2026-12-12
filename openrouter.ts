@@ -86,6 +86,7 @@ export async function fetchOpenRouterModels(
   for (const entry of body.data) {
     const parsed = rawModelSchema.safeParse(entry);
     if (!parsed.success) continue;
+    if (kind !== "voice" && parsed.data.id.endsWith(":batch")) continue;
     const outputs = parsed.data.architecture?.output_modalities;
     if (outputs && !outputs.includes(modality)) continue;
     models.push(toModel(parsed.data, kind));

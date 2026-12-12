@@ -31,7 +31,7 @@ const setupButtonClass = "h-auto min-h-9 w-full whitespace-normal px-2 py-1 sm:w
 const samplePreviewUrl = `data:${TEST_CLIP.mimeType};base64,${TEST_CLIP.base64}`;
 
 const priceFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 });
-const costCentsFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 7 });
+const costCentsFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const contextFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 0 });
 const timingFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 const testOptions = [
@@ -63,18 +63,19 @@ function formatPrice(usd: number) {
 
 function formatCostInCents(usd: number) {
   const cents = usd * 100;
-  return cents > 0 && cents < 0.0000001 ? "<0.0000001¢" : `${costCentsFormat.format(cents)}¢`;
+  return cents > 0 && cents < 0.001 ? "<0.001¢" : `${costCentsFormat.format(cents)}¢`;
 }
 
-function modelDetails(model: ModelOption): string {
+function modelDetails(model: ModelOption, voice: boolean): string {
   const tokens = model.contextLength;
   const context = tokens === null ? "" : `${contextFormat.format(tokens)} ctx`;
   const prices = [
-    [model.audioTokenPrice, "/M audio input tokens"],
-    [model.promptPrice, "/M input tokens"],
-    [model.completionPrice, "/M output tokens"],
+    [model.audioTokenPrice, "/M audio input"],
+    [model.promptPrice, "/M input"],
+    [model.completionPrice, "/M output"],
   ] as const;
-  const rates = prices.flatMap(([price, unit]) => price == null ? [] : [`${formatPrice(price)}${unit}`]);
+  const freeText = !voice && model.promptPrice === 0 && model.completionPrice === 0;
+  const rates = freeText ? ["free"] : prices.flatMap(([price, unit]) => price == null ? [] : [`${formatPrice(price)}${unit}`]);
   if (model.audioSecondPrice !== null) {
     rates.unshift(model.audioSecondPrice === 0 ? "Free" : `from ${formatCostInCents(model.audioSecondPrice * 60)}/min`);
   }
@@ -82,8 +83,8 @@ function modelDetails(model: ModelOption): string {
     .filter(Boolean).join(" · ");
 }
 
-function modelLabel(model: ModelOption): string {
-  return `${model.name} (${modelDetails(model)})`;
+function modelLabel(model: ModelOption, voice: boolean): string {
+  return `${model.name} (${modelDetails(model, voice)})`;
 }
 
 function testCostSummary(costs: number[], attemptCount: number) {
@@ -462,7 +463,7 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
       )}
       <div className="@container space-y-1">
         <label htmlFor={`${id}-model`} className="font-medium">Model to test or save</label>
-        <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-2 @min-[36rem]:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
           <select
             id={`${id}-model`}
             className={`${selectClass} col-span-full @min-[36rem]:col-span-1`}
@@ -477,16 +478,16 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
           >
             {!filtered.some((model) => model.id === candidateId) && (
               <option value={candidateId} hidden>
-                {candidate ? modelLabel(candidate) : candidateId || "Loading settings…"}
+                {candidate ? modelLabel(candidate, voice) : candidateId || "Loading settings…"}
               </option>
             )}
             {filtered.map((model) => (
               <option key={model.id} value={model.id}>
-                {modelLabel(model)}
+                {modelLabel(model, voice)}
               </option>
             ))}
           </select>
-          <span className="flex shrink-0" title={voice ? "Reset to saved model" : "Reset to saved model and reasoning"}>
+          <span className="col-start-2 flex shrink-0" title={voice ? "Reset to saved model" : "Reset to saved model and reasoning"}>
             <Button
               type="button"
               variant="outline"
@@ -522,35 +523,37 @@ function ServiceSettings({ kind }: { kind: ServiceKind }) {
             ))}
           </div>
         </div>
-        {candidate && (
-          <a className={linkClass} href={`https://openrouter.ai/${candidate.id.split("/").map(encodeURIComponent).join("/")}`}
-            target="_blank" rel="noopener noreferrer">View pricing on OpenRouter</a>
-        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
+          {!voice && (reasoningOptions.length > 0 || (candidateId === savedId && savedEffort !== null)) && (
+            <div className="flex min-w-0 items-center gap-2">
+              <label htmlFor={`${id}-reasoning`} className="shrink-0 font-medium">Reasoning effort</label>
+              <select
+                id={`${id}-reasoning`}
+                className={`${selectClass} max-w-36`}
+                value={reasoningEffort ?? ""}
+                disabled={pending !== null}
+                onChange={(event) => {
+                  const effort = reasoningOptions.find((value) => value === event.target.value) ?? null;
+                  setDraftReasoning({ model: candidateId, effort });
+                  setTestResults([]);
+                }}
+              >
+                <option value="">Model default</option>
+                {reasoningEffort && !reasoningOptions.includes(reasoningEffort) && (
+                  <option value={reasoningEffort} disabled>{REASONING_LABELS[reasoningEffort]} (saved)</option>
+                )}
+                {reasoningOptions.map((effort) => <option key={effort} value={effort}>{REASONING_LABELS[effort]}</option>)}
+              </select>
+            </div>
+          )}
+          {candidate && (
+            <a className={`ml-auto text-right ${linkClass}`} href={`https://openrouter.ai/${candidate.id.split("/").map(encodeURIComponent).join("/")}`}
+              target="_blank" rel="noopener noreferrer">View pricing on OpenRouter</a>
+          )}
+        </div>
       </div>
       {savedId && !loadingModels && !catalogError && !models.some(model => model.id === savedId) && (
         <p role="status" className="text-muted-foreground">Saved model {savedId} is absent from this catalog. Choose a replacement to update it.</p>
-      )}
-      {!voice && (reasoningOptions.length > 0 || (candidateId === savedId && savedEffort !== null)) && (
-        <div className="w-full space-y-1 sm:w-48">
-          <label htmlFor={`${id}-reasoning`} className="font-medium">Reasoning effort to test or save</label>
-          <select
-            id={`${id}-reasoning`}
-            className={selectClass}
-            value={reasoningEffort ?? ""}
-            disabled={pending !== null}
-            onChange={(event) => {
-              const effort = reasoningOptions.find((value) => value === event.target.value) ?? null;
-              setDraftReasoning({ model: candidateId, effort });
-              setTestResults([]);
-            }}
-          >
-            <option value="">Model default</option>
-            {reasoningEffort && !reasoningOptions.includes(reasoningEffort) && (
-              <option value={reasoningEffort} disabled>{REASONING_LABELS[reasoningEffort]} (saved)</option>
-            )}
-            {reasoningOptions.map((effort) => <option key={effort} value={effort}>{REASONING_LABELS[effort]}</option>)}
-          </select>
-        </div>
       )}
       {voice && (
         <div className="space-y-2" role="group" aria-labelledby={`${id}-test-sample`}>

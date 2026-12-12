@@ -19,6 +19,13 @@ const signal = new AbortController().signal;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("OpenRouter request helpers", () => {
+  it("filters the batch suffix only in the text catalog", async () => {
+    const data = ["test/model", "test/model:batch", "test/batch-model"].map(id => ({ id }));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data })));
+    expect((await fetchOpenRouterModels("title")).map(model => model.id)).toEqual(["test/batch-model", "test/model"]);
+    expect((await fetchOpenRouterModels("voice")).map(model => model.id)).toContain("test/model:batch");
+  });
+
   it("only sends an effort override when selected", () => {
     const request = buildCompletionRequest("Example", config);
     expect(request).toEqual({ model: "test/text", messages: [{ role: "user", content: "Example" }], stream: false });
