@@ -70,7 +70,7 @@ function modelDetails(model: ModelOption, voice: boolean): string {
   const tokens = model.contextLength;
   const context = tokens === null ? "" : `${contextFormat.format(tokens)} ctx`;
   const prices = [
-    [model.audioTokenPrice, "/M audio input"],
+    [voice ? model.audioTokenPrice : null, "/M audio input"],
     [model.promptPrice, "/M input"],
     [model.completionPrice, "/M output"],
   ] as const;
