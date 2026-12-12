@@ -12,6 +12,7 @@ async function load(settings: Record<string, string> = {}) {
   await plugin(host.bb);
   const [service, commitService, voiceService] = host.harness.inspection.registrations.aiServiceRegistrations;
   return {
+    inspection: host.harness.inspection,
     descriptors: host.harness.inspection.registrations.settingsDescriptors,
     rpc: host.harness.behavior,
     service: service!,
@@ -48,6 +49,20 @@ it("exposes only the key in native settings and uses model defaults with empty K
     commitModel: DEFAULT_MODEL, commitReasoningEffort: "low",
     transcriptionModel: DEFAULT_TRANSCRIPTION_MODEL,
   });
+});
+
+it("requests Marketplace setup on a fresh install without a key", async () => {
+  const { inspection } = await load();
+  expect(inspection.needsConfigurationMessages).toEqual(["Add an OpenRouter API key in the plugin settings."]);
+});
+
+it.each([null, "   "])("requests setup when a configured key is cleared (%j)", async apiKey => {
+  const { rpc, inspection } = await load({ apiKey: "test-key" });
+  expect(inspection.needsConfigurationMessages).toEqual([]);
+  await rpc.setSettings({ apiKey: "replacement-key" });
+  expect(inspection.needsConfigurationMessages).toEqual([]);
+  await rpc.setSettings({ apiKey });
+  expect(inspection.needsConfigurationMessages).toEqual(["Add an OpenRouter API key in the plugin settings."]);
 });
 
 it("returns spend and the current key’s analytics identifier, including after key rotation", async () => {

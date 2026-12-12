@@ -255,7 +255,13 @@ export default async function plugin(bb: BbPluginApi) {
     transcribe: async (audio, { signal, hint }) => (await run("voice", audio, hint, signal, REQUEST_LIMIT_MS.voice)).text,
   });
 
+  function reportMissingKey(apiKey: string | undefined) {
+    if (!apiKey?.trim()) bb.status.needsConfiguration(NOT_CONFIGURED);
+  }
+
+  reportMissingKey((await settings.get()).apiKey);
   settings.onChange((next, prev) => {
+    reportMissingKey(next.apiKey);
     bb.realtime.publish(STATE_CHANGED, {});
     if (next.apiKey !== prev.apiKey) bb.realtime.publish("key-changed", {});
   });
