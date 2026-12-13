@@ -1,20 +1,31 @@
 {
   "name": "bb-plugin-openrouter-ai-services",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "type": "module",
+  "keywords": ["bb-plugin", "openrouter", "thread-titles", "commit-messages", "voice-transcription", "dictation"],
   "engines": {
     "bb": ">=0.50.1",
     "bbPluginSdk": ">=0.6.157"
   },
   "bb": {
     "name": "OpenRouter titles, commits, voice",
-    "description": "Generate thread titles and commit messages, and transcribe voice input, with OpenRouter models using your own API key.",
+    "description": "Use your OpenRouter key for voice transcription, thread titles, and commit messages.",
     "branding": {
       "icon": "./assets/icon.svg"
     },
     "server": "./server.ts",
     "app": "./app.tsx",
     "skills": []
+  },
+  "bbMarketplace": {
+    "category": "agents-and-providers",
+    "screenshots": [
+      "./screenshots/voice-transcription.png",
+      "./screenshots/thread-title.png",
+      "./screenshots/commit-message.png",
+      "./screenshots/ai-services.png",
+      "./screenshots/api-key-and-usage.png"
+    ]
   },
   "scripts": {
     "build": "bb plugin build",

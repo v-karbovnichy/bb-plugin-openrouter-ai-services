@@ -1,13 +1,19 @@
-## Models and reasoning
+Voice dictation works with any BB agent provider, even through a text-only proxy. Use the microphone in BB as usual. OpenRouter transcribes your message, and the text appears in your draft.
 
-Save an OpenRouter API key in the plugin settings. Pick separate models for titles, commit messages, and voice transcription. Each text model has its own reasoning setting.
+## What you can configure
 
-## Test and route requests
+- **Thread titles.** Choose the model that names your conversations.
+- **Commit messages.** Choose the model BB uses to draft a message when you commit.
+- **Voice input.** Choose the transcription model for the microphone in the BB composer.
 
-Generate sample titles or commit messages, or transcribe a built-in clip or your own microphone recording. Diagnostics show the cost reported by OpenRouter and compare latency with the eight-second text and 70-second voice limits.
+Each task has its own model. For titles and commit messages, you can also set the reasoning effort on models that support it.
 
-Click **Set the plugin in BB AI Services** in the group you want to route through OpenRouter, or choose the service in **Settings → AI services**.
+## Try a model and switch it on
 
-## Requirements
+1. Open **Settings → Plugins → OpenRouter titles, commits, voice** and save your [OpenRouter API key](https://openrouter.ai/keys).
+2. Select a model and run **Test it right here**. For voice, try the sample clip or speak into your microphone. The results show the output, response time, and cost when OpenRouter reports it.
+3. Click **Use this model** to save your choice, then **Set the plugin in BB AI Services** to use OpenRouter for that task. You can change the assignment in **Settings → AI services**.
 
-Requires BB 0.50.1 or later, Plugin SDK 0.6.157 or later, and an [OpenRouter API key](https://openrouter.ai/keys). Prompts and audio are sent to OpenRouter and the serving model provider. Requests are billed to your key.
+## Requirements, billing, and data
+
+Requires BB 0.50.1 or later and Plugin SDK 0.6.157 or later. BB stores your key as a server-side secret. Prompts and recordings go to OpenRouter and the provider serving your model. Usage, including test runs, is billed to your key at the selected model's rates.
